@@ -709,10 +709,66 @@ If the feature needs new tables, add models in `prisma/models/` and run `npm run
 
 ---
 
-## 9. Changelog
+## 9. Git workflow & CI
+
+### 9.1 Branches
+
+| Branch | Purpose |
+|---|---|
+| `main` | Stable code |
+| `develop` | Latest **tested** code. Every feature is merged here through a pull request |
+| `feature/<name>` | One branch per feature, always created **from `develop`** |
+
+```
+main
+ └── develop  <── PR ── feature/authentication
+               <── PR ── feature/<next-feature>
+```
+
+### 9.2 Working on a feature
+
+```bash
+git switch develop
+git pull
+git switch -c feature/<name>
+# ...work and commit...
+git push -u origin feature/<name>
+# open a pull request: base = develop
+```
+
+`develop` is protected on GitHub:
+
+- Changes reach it **only through pull requests**. No direct pushes, for everyone including admins.
+- The **CI check "Build & type-check" must pass**, and the branch must be up to date with `develop`, before merging.
+- Force-pushes and deleting `develop` are blocked.
+
+### 9.3 CI pipeline (GitHub Actions)
+
+The workflow lives in `.github/workflows/ci.yml` at the repository root.
+
+| When it runs | Why |
+|---|---|
+| Every pull request into `develop` (opened or updated) | Catch problems **before** merging |
+| Every push to `develop` (a merged pull request) | Confirm the merged result still builds |
+
+Job **Build & type-check** (in `pick-n-go-backend/`, on Node.js 24):
+
+1. `npm ci`: clean install from `package-lock.json`. This also generates the Prisma client.
+2. `npx prisma validate`: checks the Prisma models.
+3. `npm run typecheck`: type-checks every TypeScript file.
+4. `npm run build`: compiles `src/` into `dist/`.
+
+CI uses **no secrets**. It never connects to the database, Redis or Gmail, and it doesn't need a `.env` file. If a newer run starts for the same pull request, the older one is cancelled.
+
+**To run the same checks locally before opening a pull request:** `npm ci && npx prisma validate && npm run typecheck && npm run build`.
+
+---
+
+## 10. Changelog
 
 | Date | Branch | Changes |
 |---|---|---|
+| 11 Dec 2026 | `develop`, `feature/ci-pipeline` | Git workflow: `develop` branch created from `main`, feature branches are created from `develop` and merged by pull request. GitHub Actions CI (build, type-check, Prisma validation) runs on pull requests into `develop` and on pushes to it. `develop` is protected. `prisma.config.ts` now works without a `.env` file. |
 | 11 Dec 2026 | `feature/authentication` | CORS enabled for all origins with credentials (development setting, to be restricted before production). |
 | 11 Dec 2026 | `feature/authentication` | JWT authentication: login now returns an access token (2h) and a refresh token (1d), with lifetimes set in `.env`, and sets them as httpOnly cookies. New endpoints: `POST /api/auth/refresh-token` (rotation with reuse detection), `POST /api/auth/logout`, `GET /api/auth/me` (protected). New `authenticate` middleware. Refresh tokens stored in Redis. Swagger supports Bearer and cookie auth. |
 | 9 Dec 2026 | `feature/authentication` | Moved to the Prisma ORM: one model file per table, Prisma migrations and seed (`db:migrate`, `db:deploy`, `db:seed`, `db:studio`), `DIRECT_URL` for migrations. Removed the repository layer and `schema.sql`/`db:init`. The auth module is now split into `controllers/`, `services/`, `routes/` and `validators/`. API behaviour unchanged. |
