@@ -1,15 +1,18 @@
 {
+  // Editor + type-checking config: covers every TypeScript file in the project.
+  // The build uses tsconfig.build.json (src only -> dist).
   "compilerOptions": {
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "rootDir": "./src",
-    "outDir": "./dist",
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "types": ["node"]
+    "types": ["node"],
+    "noEmit": true
   },
-  "include": ["src"]
+  // Lets ts-node (npm run dev) see global type declarations such as src/types/express.d.ts
+  "ts-node": { "files": true },
+  "include": ["src", "prisma", "prisma.config.ts"]
 }

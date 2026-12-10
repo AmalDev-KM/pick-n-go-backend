@@ -1,0 +1,720 @@
+# Pick N Go Backend — API Documentation
+
+| Item | Details |
+|---|---|
+| **Version** | 1.0.0 |
+| **Last updated** | 11 December 2026 |
+| **Base URL (local)** | `http://localhost:3000` |
+| **Interactive docs (Swagger)** | `http://localhost:3000/api-docs` |
+| **OpenAPI JSON** | `http://localhost:3000/api-docs.json` |
+
+This document explains how the Pick N Go backend works: how to run it, the shape of every response, and exactly how each endpoint behaves — what it accepts, how input is validated, and every response it can return.
+
+---
+
+## 1. Tech stack
+
+| Area | Technology |
+|---|---|
+| Runtime | Node.js 24, TypeScript 6, ES modules (`import` / `export`) |
+| Web framework | Express 5 |
+| Database | PostgreSQL (hosted on Neon) |
+| ORM | Prisma 7 (models, migrations, seed) with the `@prisma/adapter-pg` driver adapter |
+| OTP and refresh token storage | Redis (Upstash), accessed with `redis` |
+| Authentication | JWT (`jsonwebtoken`, HS256): access and refresh tokens, sent in the response and as httpOnly cookies (`cookie-parser`) |
+| Email | Gmail SMTP, sent with `nodemailer` |
+| Validation | Zod |
+| Password hashing | bcryptjs (10 salt rounds) |
+| API docs | OpenAPI 3.1 + Swagger UI |
+| CORS | `cors`: currently allows all origins, with credentials |
+
+---
+
+## 2. Getting started
+
+### 2.1 Environment variables
+
+Create `pick-n-go-backend/.env` (never commit it — it is in `.gitignore`):
+
+| Variable | Required | Example | Purpose |
+|---|---|---|---|
+| `PORT` | No | `3000` | HTTP port (default 3000) |
+| `DATABASE_URL` | Yes | `postgresql://user:pass@host-pooler/db?sslmode=require` | **Pooled** PostgreSQL connection, used by the running app |
+| `DIRECT_URL` | Yes | `postgresql://user:pass@host/db?sslmode=require` | **Direct** (non-pooled) connection, used only by Prisma migrations. On Neon it is the same URL without `-pooler` in the host |
+| `REDIS_URL` | Yes | `rediss://default:pass@host:6379` | Redis connection string. Use `rediss://` (TLS) for Upstash |
+| `SMTP_HOST` | No | `smtp.gmail.com` | SMTP server (default Gmail) |
+| `SMTP_PORT` | No | `465` | `465` = SSL, `587` = STARTTLS |
+| `SMTP_USER` | Yes | `yourname@gmail.com` | Gmail address that sends emails |
+| `SMTP_PASS` | Yes | 16-character App Password | Gmail App Password (not the normal Gmail password) |
+| `MAIL_FROM_NAME` | No | `Pick N Go` | Sender display name |
+| `JWT_ACCESS_SECRET` | Yes | 128 random hex characters | Signs access tokens. At least 32 characters |
+| `JWT_REFRESH_SECRET` | Yes | 128 random hex characters | Signs refresh tokens. Must be **different** from the access secret |
+| `JWT_ACCESS_EXPIRES_IN` | No | `2h` | Access token lifetime (default `2h`) |
+| `JWT_REFRESH_EXPIRES_IN` | No | `1d` | Refresh token lifetime (default `1d`) |
+| `NODE_ENV` | No | `development` | Set to `production` in production. This makes auth cookies HTTPS-only (`Secure`) |
+
+> **Gmail App Password:** turn on 2-Step Verification for the Google account, then create an App Password at https://myaccount.google.com/apppasswords.
+>
+> **Token lifetimes** accept `30m`, `2h`, `1d`, `7d` (units: `s`, `m`, `h`, `d`, `w`, `y`) or a plain number of **seconds** such as `7200`. Restart the server after changing them.
+>
+> **Generating a JWT secret:** `node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"`. Changing a secret logs everyone out, because existing tokens stop being valid.
+
+### 2.2 Commands
+
+| Command | What it does |
+|---|---|
+| `npm install` | Install dependencies (also generates the Prisma client) |
+| `npm run db:migrate` | Development: create a migration from model changes and apply it (`prisma migrate dev`) |
+| `npm run db:deploy` | Production: apply pending migrations (`prisma migrate deploy`) |
+| `npm run db:seed` | Insert master data (user types, email templates). Safe to run any number of times |
+| `npm run db:generate` | Regenerate the Prisma client after changing models |
+| `npm run db:studio` | Open Prisma Studio to browse and edit data in the browser |
+| `npm run dev` | Start in development mode (auto-restarts on file changes) |
+| `npm run build` | Compile `src/` into `dist/` (uses `tsconfig.build.json`) |
+| `npm run typecheck` | Type-check every TypeScript file, including `prisma/` and `prisma.config.ts` |
+| `npm start` | Run the compiled app from `dist/` |
+| `npm run docs:pdf` | Regenerate this PDF from `docs/API_DOCUMENTATION.md` |
+
+**First-time setup:** `npm install` → fill in `.env` → `npm run db:deploy` → `npm run db:seed` → `npm run dev`.
+
+### 2.3 Startup sequence
+
+When the server starts it:
+
+1. Checks the JWT settings. **Startup fails** with a clear message if a secret is missing or too short, the two secrets are the same, or a lifetime is not valid.
+2. Connects to PostgreSQL through Prisma — **startup fails** if this fails.
+3. Connects to Redis — **startup fails** if this fails.
+4. Checks the SMTP login — only **logs a warning** if this fails (the API still starts).
+5. Starts listening and prints the Swagger URL.
+
+### 2.4 CORS (calling the API from a frontend)
+
+CORS is **open to every origin for now**, so any frontend (for example a React app on `http://localhost:5173`) can call the API during development.
+
+| Setting | Value |
+|---|---|
+| Allowed origins | **All.** The API echoes back the caller's `Origin` |
+| Credentials (cookies) | Allowed (`Access-Control-Allow-Credentials: true`) |
+| Methods | GET, HEAD, PUT, PATCH, POST, DELETE |
+| Headers | Whatever the browser asks for, including `Content-Type` and `Authorization` |
+| Preflight (`OPTIONS`) | Answered automatically with **204** |
+
+**Why the origin is echoed back instead of `*`:** browsers refuse `Access-Control-Allow-Origin: *` when cookies are involved. Echoing the caller's origin allows everyone and still lets the auth cookies work.
+
+**Frontend requirement:** to send and receive the auth cookies, the frontend must enable credentials:
+
+- `fetch`: `fetch(url, { credentials: "include" })`
+- axios: `axios.create({ withCredentials: true })`
+
+> **Before production:** replace "allow all" with a list of allowed frontend origins. Allowing every origin together with cookies lets any website make requests on behalf of a logged-in visitor.
+>
+> **Cookies across different domains:** the auth cookies use `SameSite=Lax`, which works when the frontend and API are on the same site (for example `localhost:5173` → `localhost:3000`, or `app.example.com` → `api.example.com`). If they are deployed on completely different domains, the cookies will need `SameSite=None; Secure`. Until then, use the Bearer header.
+
+---
+
+## 3. Standard response format
+
+**Every** response — success or error, from any endpoint — uses the same envelope:
+
+```json
+{
+  "success": true,
+  "statusCode": 201,
+  "message": "User registered successfully. A verification OTP has been sent to your email",
+  "body": { },
+  "errors": null,
+  "timestamp": "2026-12-09T10:15:30.123Z",
+  "path": "/api/auth/register"
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `success` | boolean | `true` for 2xx responses, `false` for errors |
+| `statusCode` | integer | Same as the HTTP status code |
+| `message` | string | Human-readable result, safe to show to users |
+| `body` | object \| null | The payload. `null` when there is nothing to return |
+| `errors` | array \| null | Field-level validation errors: `[{ "field": "...", "message": "..." }]`. `null` otherwise |
+| `timestamp` | string (ISO 8601, UTC) | When the response was generated |
+| `path` | string | The request path |
+
+### 3.1 Validation errors
+
+When input is invalid, the API returns **400** and lists **every** invalid field at once:
+
+```json
+{
+  "success": false,
+  "statusCode": 400,
+  "message": "Validation failed",
+  "body": null,
+  "errors": [
+    { "field": "name", "message": "Name must be at least 2 characters" },
+    { "field": "email", "message": "Email must be a valid email address" },
+    { "field": "password", "message": "Password must be at least 8 characters" }
+  ],
+  "timestamp": "2026-12-09T10:15:30.123Z",
+  "path": "/api/auth/register"
+}
+```
+
+### 3.2 System-wide errors
+
+| Situation | Status | Message |
+|---|---|---|
+| Request body is not valid JSON | 400 | `Request body contains invalid JSON` |
+| Route does not exist | 404 | `Route not found: <METHOD> <path>` |
+| Unexpected server error | 500 | `Internal server error` (details are only logged on the server) |
+
+### 3.3 Status codes used
+
+| Code | Meaning in this API |
+|---|---|
+| 200 | Request succeeded |
+| 201 | Resource created (registration) |
+| 400 | Invalid input, wrong OTP or expired OTP |
+| 401 | Wrong email or password, or a missing, invalid or expired token |
+| 403 | Action not allowed (admin self-registration, unverified email at login or refresh) |
+| 404 | User or route not found |
+| 409 | Conflict (email already registered, email already verified) |
+| 429 | Too many requests (OTP attempts exceeded, resend cooldown) |
+| 500 | Unexpected server error |
+| 502 | The email provider could not send the email |
+
+---
+
+## 4. Authentication flow
+
+```
+ Client                         API                         Redis / Email
+   |  POST /api/auth/register    |                               |
+   |---------------------------->|  create user (unverified)     |
+   |                             |  generate 6-digit OTP ------->| store hash, 5 min expiry
+   |                             |  send OTP email ------------->| Gmail SMTP
+   |<---------- 201 -------------|                               |
+   |                             |                               |
+   |  POST /api/auth/verify-email|                               |
+   |---------------------------->|  check OTP ------------------>|
+   |<---------- 200 -------------|  mark email verified          |
+   |                             |                               |
+   |  POST /api/auth/login       |                               |
+   |---------------------------->|  check password + verified    |
+   |                             |  issue access + refresh ----->| store refresh token id
+   |<-- 200 + tokens + cookies --|                               |
+   |                             |                               |
+   |  GET /api/auth/me (Bearer)  |                               |
+   |---------------------------->|  verify access token          |
+   |<---------- 200 -------------|                               |
+```
+
+If the OTP expires, is used up, or the email never arrived, the client calls `POST /api/auth/resend-otp`.
+
+### 4.1 OTP rules
+
+| Rule | Value |
+|---|---|
+| Format | 6 digits, may start with 0 (e.g. `048213`) |
+| Generated with | Cryptographically secure random number (`crypto.randomInt`) |
+| Validity | **5 minutes** |
+| Storage | Redis. Only a SHA-256 **hash** of the OTP is stored, never the OTP itself |
+| Wrong attempts allowed | **5**. On the 5th wrong attempt the OTP is deleted and a new one must be requested |
+| Resend cooldown | **60 seconds** between sends |
+| New OTP | Replaces the previous OTP and resets the attempt count |
+
+Redis keys used:
+
+| Key | Contents | Expiry |
+|---|---|---|
+| `otp:email_verification:<userId>` | `hash` (SHA-256 of OTP), `attempts` | 300 s |
+| `otp:resend_cooldown:email_verification:<userId>` | `1` | 60 s |
+
+### 4.2 Tokens (JWT)
+
+A successful login returns two tokens. They are sent in the response body **and** set as cookies.
+
+| | Access token | Refresh token |
+|---|---|---|
+| Purpose | Proves who the user is on protected endpoints | Gets a new token pair when the access token expires |
+| Lifetime | `JWT_ACCESS_EXPIRES_IN` (default **2 hours**) | `JWT_REFRESH_EXPIRES_IN` (default **1 day**) |
+| Signed with | `JWT_ACCESS_SECRET` (HS256) | `JWT_REFRESH_SECRET` (HS256) |
+| Contents | `sub` (user id), `userType`, `type: "access"` | `sub` (user id), `jti` (unique id), `type: "refresh"` |
+| Stored on the server | No | Yes, in Redis, so it can be revoked |
+| Cookie | `accessToken`, path `/` | `refreshToken`, path `/api/auth` only |
+
+The two token types use different secrets and a `type` claim, so a refresh token can never be used as an access token.
+
+**Cookie settings**
+
+| Setting | Value | Why |
+|---|---|---|
+| `HttpOnly` | on | Page JavaScript cannot read the tokens, which protects them from injected scripts |
+| `Secure` | on when `NODE_ENV=production` | HTTPS-only in production. Off locally so cookies work on `http://localhost` |
+| `SameSite` | `Lax` | The browser does not send the cookies on most cross-site requests |
+| `Expires` | the token's own expiry | The cookie disappears when the token stops being valid |
+
+**Using a protected endpoint.** Send the access token in **one** of these ways:
+
+- **Header** (mobile apps, Postman, Swagger "Authorize"): `Authorization: Bearer <accessToken>`
+- **Cookie** (browsers): sent automatically after login. The header is checked first.
+
+**Refresh token rotation and reuse detection**
+
+```
+ login ------------------> access A1 + refresh R1   (R1 stored in Redis)
+ refresh-token with R1 --> access A2 + refresh R2   (R1 deleted, R2 stored)
+ refresh-token with R1 --> 401, and ALL refresh tokens of the user are revoked
+```
+
+- **One use only:** each refresh token can be used **once**. Using it returns a new pair and revokes the old refresh token.
+- **Reuse detection:** if an already-used refresh token is presented, it may have been stolen. The API then revokes **every** refresh token of that user, logging out all their devices, and the user must log in again.
+- **Logout:** revokes the refresh token and clears both cookies.
+- **Access tokens after logout:** they are not stored on the server, so an access token keeps working until it expires (at most `JWT_ACCESS_EXPIRES_IN`). Keep that lifetime short.
+
+**Suggested client flow:** call APIs with the access token. On a **401 "Access token expired"**, call `POST /api/auth/refresh-token` once and retry. If refreshing also fails with 401, send the user to the login screen.
+
+Redis keys used for tokens:
+
+| Key | Contents | Expiry |
+|---|---|---|
+| `refresh_token:<userId>:<jti>` | `1` | Same as the refresh token |
+
+---
+
+## 5. Endpoints
+
+All endpoints accept and return JSON. Send the header `Content-Type: application/json`.
+
+### 5.1 POST /api/auth/register
+
+Creates a new user account and emails a verification OTP.
+
+**Request body**
+
+| Field | Type | Required | Rules |
+|---|---|---|---|
+| `name` | string | Yes | Trimmed. 2–100 characters |
+| `email` | string | Yes | Trimmed and converted to lowercase. Valid email. Max 255 characters. Must not already be registered |
+| `password` | string | Yes | 8–72 characters (max 72 bytes — the bcrypt limit) |
+| `userTypeId` | integer | No | Positive integer that exists in `user_types`. **Defaults to customer** when omitted. The **admin** type is not allowed |
+
+**Example request**
+
+```json
+{
+  "name": "Jane Doe",
+  "email": "jane@example.com",
+  "password": "StrongPass123",
+  "userTypeId": 1
+}
+```
+
+**What happens**
+
+1. Input is validated.
+2. The user type is resolved (`userTypeId`, or `customer` if omitted). Admin is rejected.
+3. The email is checked for duplicates.
+4. The password is hashed with bcrypt and the user is saved with `is_email_verified = false`.
+5. A 6-digit OTP is generated, stored in Redis and emailed using the `EMAIL_VERIFICATION_OTP` template.
+6. If the email fails to send, the user is **still created** (201) and `verificationEmailSent` is `false` — the client should offer "Resend OTP".
+
+**Responses**
+
+| Status | When | `message` |
+|---|---|---|
+| **201** | User created, OTP emailed | `User registered successfully. A verification OTP has been sent to your email` |
+| **201** | User created, email failed | `User registered successfully, but the verification email could not be sent. Please use resend OTP` |
+| **400** | Invalid input, or `userTypeId` does not exist | `Validation failed` (see `errors`) |
+| **403** | `userTypeId` is the admin type | `Registration as 'admin' is not allowed` |
+| **409** | Email already registered | `An account with this email already exists` |
+
+**Example 201 response**
+
+```json
+{
+  "success": true,
+  "statusCode": 201,
+  "message": "User registered successfully. A verification OTP has been sent to your email",
+  "body": {
+    "user": {
+      "id": 1,
+      "name": "Jane Doe",
+      "email": "jane@example.com",
+      "userType": { "id": 1, "name": "customer" },
+      "isEmailVerified": false,
+      "emailVerifiedAt": null,
+      "createdAt": "2026-12-09T10:15:30.000Z",
+      "updatedAt": "2026-12-09T10:15:30.000Z"
+    },
+    "verificationEmailSent": true,
+    "otpExpiresInSeconds": 300
+  },
+  "errors": null,
+  "timestamp": "2026-12-09T10:15:30.123Z",
+  "path": "/api/auth/register"
+}
+```
+
+> The password and its hash are **never** returned by any endpoint.
+
+---
+
+### 5.2 POST /api/auth/verify-email
+
+Verifies the user's email using the OTP they received.
+
+**Request body**
+
+| Field | Type | Required | Rules |
+|---|---|---|---|
+| `email` | string | Yes | Valid email (trimmed, lowercased) |
+| `otp` | string | Yes | Exactly 6 digits. Send it as a **string** so leading zeros are kept |
+
+**Example request**
+
+```json
+{ "email": "jane@example.com", "otp": "482913" }
+```
+
+**Responses**
+
+| Status | When | `message` | `body` |
+|---|---|---|---|
+| **200** | OTP correct — email is now verified | `Email verified successfully` | `{ "user": { ... } }` |
+| **400** | Invalid input | `Validation failed` | `null` |
+| **400** | Wrong OTP (attempts remain) | `Invalid OTP` | `{ "remainingAttempts": 3 }` |
+| **400** | OTP expired, never sent, or already used up | `OTP has expired or was not found. Please request a new OTP` | `null` |
+| **404** | No user with this email | `No account found with this email` | `null` |
+| **409** | Email already verified | `Email is already verified` | `null` |
+| **429** | 5th wrong attempt — OTP deleted | `Too many failed attempts (5). Please request a new OTP` | `null` |
+
+After a successful verification the OTP is deleted, so it cannot be used again.
+
+---
+
+### 5.3 POST /api/auth/resend-otp
+
+Sends a new verification OTP. Use it when the OTP expired, the attempts ran out, or the email did not arrive.
+
+**Request body**
+
+| Field | Type | Required | Rules |
+|---|---|---|---|
+| `email` | string | Yes | Valid email (trimmed, lowercased) |
+
+**Example request**
+
+```json
+{ "email": "jane@example.com" }
+```
+
+**Responses**
+
+| Status | When | `message` | `body` |
+|---|---|---|---|
+| **200** | New OTP sent | `A new verification OTP has been sent to your email` | `{ "otpExpiresInSeconds": 300 }` |
+| **400** | Invalid input | `Validation failed` | `null` |
+| **404** | No user with this email | `No account found with this email` | `null` |
+| **409** | Email already verified | `Email is already verified` | `null` |
+| **429** | Called again within 60 seconds | `Please wait 42 seconds before requesting a new OTP` | `{ "retryAfterSeconds": 42 }` |
+| **502** | The email provider failed | `Could not send the verification email. Please try again later` | `null` |
+
+The new OTP replaces the old one, so any earlier OTP stops working.
+
+---
+
+### 5.4 POST /api/auth/login
+
+Checks a user's email and password and, on success, issues an **access token** and a **refresh token** (section 4.2). The email **must be verified** first.
+
+**Request body**
+
+| Field | Type | Required | Rules |
+|---|---|---|---|
+| `email` | string | Yes | Valid email (trimmed, lowercased) |
+| `password` | string | Yes | Not empty |
+
+**Example request**
+
+```json
+{ "email": "jane@example.com", "password": "StrongPass123" }
+```
+
+**Responses**
+
+| Status | When | `message` | `body` |
+|---|---|---|---|
+| **200** | Correct credentials, email verified. Tokens returned and cookies set | `Login successful` | `{ "user": { ... }, "tokens": { ... } }` |
+| **400** | Invalid input | `Validation failed` | `null` |
+| **401** | Wrong email **or** wrong password | `Invalid email or password` | `null` |
+| **403** | Correct credentials but email not verified | `Email is not verified. Please verify your email before logging in` | `null` |
+
+**Example 200 response**
+
+```json
+{
+  "success": true,
+  "statusCode": 200,
+  "message": "Login successful",
+  "body": {
+    "user": {
+      "id": 1,
+      "name": "Jane Doe",
+      "email": "jane@example.com",
+      "userType": { "id": 1, "name": "customer" },
+      "isEmailVerified": true,
+      "emailVerifiedAt": "2026-12-09T10:17:02.000Z",
+      "createdAt": "2026-12-09T10:15:30.000Z",
+      "updatedAt": "2026-12-09T10:17:02.000Z"
+    },
+    "tokens": {
+      "tokenType": "Bearer",
+      "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+      "accessTokenExpiresAt": "2026-12-11T12:17:02.000Z",
+      "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+      "refreshTokenExpiresAt": "2026-12-12T10:17:02.000Z"
+    }
+  },
+  "errors": null,
+  "timestamp": "2026-12-11T10:17:02.123Z",
+  "path": "/api/auth/login"
+}
+```
+
+The response also sets two cookies (see section 4.2):
+
+```
+Set-Cookie: accessToken=eyJ...; Path=/; Expires=...; HttpOnly; SameSite=Lax
+Set-Cookie: refreshToken=eyJ...; Path=/api/auth; Expires=...; HttpOnly; SameSite=Lax
+```
+
+> For security, a wrong email and a wrong password return the **same** 401 message and take the same amount of time.
+
+---
+
+### 5.5 POST /api/auth/refresh-token
+
+Exchanges a refresh token for a **new** access and refresh token pair, and sets new cookies. The old refresh token stops working.
+
+**Where the refresh token is read from:** the `refreshToken` cookie first (browsers), otherwise the body (mobile apps).
+
+**Request body** (optional when the cookie is present)
+
+| Field | Type | Required | Rules |
+|---|---|---|---|
+| `refreshToken` | string | No | Not empty if sent |
+
+**Responses**
+
+| Status | When | `message` | `body` |
+|---|---|---|---|
+| **200** | New pair issued | `Token refreshed successfully` | `{ "tokens": { ... } }` (same shape as login) |
+| **401** | No token in cookie or body | `Refresh token is required` | `null` |
+| **401** | Token invalid, tampered or expired | `Invalid or expired refresh token. Please log in again` | `null` |
+| **401** | Token already used, revoked, or logged out. **All of the user's sessions are revoked** | `Refresh token has already been used or revoked. Please log in again` | `null` |
+| **401** | The user was deleted | `User no longer exists. Please log in again` | `null` |
+| **403** | The user's email is not verified | `Email is not verified. Please verify your email before logging in` | `null` |
+
+---
+
+### 5.6 POST /api/auth/logout
+
+Revokes the refresh token and clears both auth cookies. It **always returns 200**, even with no token or an invalid one, so logging out can never fail.
+
+**Request body** (optional): `{ "refreshToken": "..." }`. The cookie is used if present.
+
+| Status | When | `message` |
+|---|---|---|
+| **200** | Always | `Logged out successfully` |
+
+The response clears the cookies:
+
+```
+Set-Cookie: accessToken=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: refreshToken=; Path=/api/auth; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax
+```
+
+---
+
+### 5.7 GET /api/auth/me (protected)
+
+Returns the logged-in user. Send the access token as `Authorization: Bearer <accessToken>`, or rely on the `accessToken` cookie.
+
+| Status | When | `message` | `body` |
+|---|---|---|---|
+| **200** | Valid access token | `Current user fetched successfully` | `{ "user": { ... } }` |
+| **401** | No token | `Authentication required` | `null` |
+| **401** | Token expired | `Access token expired` | `null` |
+| **401** | Token tampered, wrong secret, or a refresh token was sent | `Invalid access token` | `null` |
+| **404** | The user was deleted after the token was issued | `User not found` | `null` |
+
+**Trying it in Swagger:** call **login** first. Then either run `/me` directly, because the browser sends the cookie, or click **Authorize**, paste the `accessToken` value and run `/me`.
+
+---
+
+## 6. Database
+
+The database is managed with **Prisma**. Each table is defined as a **model** in its own file under `prisma/models/`. Prisma generates the SQL migrations from these models, and the app reads and writes data through the generated Prisma client. There is no hand-written SQL in the app.
+
+| Model | File | Table |
+|---|---|---|
+| `UserType` | `prisma/models/userType.prisma` | `user_types` |
+| `User` | `prisma/models/user.prisma` | `users` |
+| `EmailTemplate` | `prisma/models/emailTemplate.prisma` | `email_templates` |
+
+Model fields use camelCase (`passwordHash`). They are mapped to snake_case columns (`password_hash`) in the database.
+
+### 6.1 UserType (`user_types`, master table)
+
+| Field (column) | Type | Notes |
+|---|---|---|
+| `id` | Int | Primary key, auto-increment |
+| `name` | String, max 50 | Unique |
+| `createdAt` (`created_at`) | DateTime | Defaults to now |
+
+Seed data (`npm run db:seed`):
+
+| id | name | Can self-register? |
+|---|---|---|
+| 1 | customer | Yes (default) |
+| 2 | vendor | Yes |
+| 3 | admin | No |
+
+> Clients should not hard-code these ids. The API looks up the default type by name.
+
+### 6.2 User (`users`)
+
+| Field (column) | Type | Notes |
+|---|---|---|
+| `id` | Int | Primary key, auto-increment |
+| `name` | String, max 100 | |
+| `email` | String, max 255 | Unique, stored lowercase |
+| `passwordHash` (`password_hash`) | String | bcrypt hash, never returned by the API |
+| `userTypeId` (`user_type_id`) | Int | Relation to `UserType` (indexed) |
+| `isEmailVerified` (`is_email_verified`) | Boolean | Defaults to `false` |
+| `emailVerifiedAt` (`email_verified_at`) | DateTime, optional | Set when verified |
+| `createdAt`, `updatedAt` | DateTime | `updatedAt` is set automatically by Prisma on every update |
+
+### 6.3 EmailTemplate (`email_templates`)
+
+| Field (column) | Type | Notes |
+|---|---|---|
+| `id` | Int | Primary key |
+| `code` | String, max 100 | Unique key used by the code, e.g. `EMAIL_VERIFICATION_OTP` |
+| `subject` | String, max 255 | May contain placeholders |
+| `htmlBody` (`html_body`) | Text | HTML version, may contain placeholders |
+| `textBody` (`text_body`) | Text | Plain-text version for email clients that do not show HTML |
+| `isActive` (`is_active`) | Boolean | Only active templates are used |
+| `createdAt`, `updatedAt` | DateTime | |
+
+### 6.4 Changing the database
+
+1. Edit or add a model file in `prisma/models/`.
+2. Run `npm run db:migrate -- --name <short_description>`. This creates a migration in `prisma/migrations/`, applies it, and regenerates the client.
+3. Commit the model and the new migration folder together.
+4. On other machines or in production, run `npm run db:deploy`.
+
+> Migrations connect through `DIRECT_URL`, because Neon's pooled connection does not support them. The app itself uses the pooled `DATABASE_URL`.
+
+---
+
+## 7. Email templates
+
+Emails are **not** hard-coded. Each time an email is sent, the API:
+
+1. Fetches the active template by its `code` from `email_templates`, using Prisma.
+2. Replaces every `{{placeholder}}` with real values. Values put into the HTML body are HTML-escaped, so user input such as a name cannot inject HTML.
+3. Sends the email through Gmail SMTP.
+
+If a template uses a placeholder that has no value, the email is **not** sent and an error is logged. A half-filled email never reaches a user.
+
+### 7.1 Available templates
+
+| Code | Used by | Placeholders | Seed files |
+|---|---|---|---|
+| `EMAIL_VERIFICATION_OTP` | Register, Resend OTP | `{{name}}`, `{{otp}}`, `{{expiryMinutes}}` | `prisma/templates/emailVerificationOtp.html` and `.txt` |
+
+### 7.2 Changing a template
+
+Templates live in the database, so edit them there:
+
+- **Prisma Studio:** run `npm run db:studio`, open `EmailTemplate`, edit the row and save. Or
+- **SQL:** `UPDATE email_templates SET subject = 'Your Pick N Go code', updated_at = NOW() WHERE code = 'EMAIL_VERIFICATION_OTP';`
+
+Changes take effect on the next email, with no restart needed. The files in `prisma/templates/` are only used to create a template the **first** time. Re-running `npm run db:seed` never overwrites a template that already exists.
+
+---
+
+## 8. Project structure
+
+```
+pick-n-go-backend/
+  API_DOCUMENTATION.pdf          this document
+  prisma.config.ts               Prisma CLI config (schema folder, migrations, seed, DIRECT_URL)
+  tsconfig.json                  editor/type-check config (all TS files, no output)
+  tsconfig.build.json            build config (src/ -> dist/)
+  docs/                          documentation source (Markdown) and PDF builder
+  prisma/
+    schema.prisma                generator + datasource
+    models/                      one file per model
+      userType.prisma
+      user.prisma
+      emailTemplate.prisma
+    migrations/                  SQL migrations generated by Prisma
+    templates/                   initial email template content used by the seed
+    seed.ts                      seeds user types and email templates
+  src/
+    index.ts                     startup: connect DB, Redis, SMTP, then listen
+    app.ts                       Express app: middleware, Swagger, routes, error handlers
+    config/
+      prisma.ts                  Prisma client (pooled DATABASE_URL)
+      redis.ts                   Redis client
+      mailer.ts                  Gmail SMTP transport
+      jwt.ts                     JWT settings from .env (validated at startup)
+    docs/openapi.ts              OpenAPI spec (request schemas generated from Zod)
+    middlewares/                 validate.ts (Zod), errorHandler.ts, authenticate.ts (protects routes)
+    utils/                       apiResponse.ts, AppError.ts, templateRenderer.ts, authCookies.ts
+    types/express.d.ts           adds req.user to Express requests
+    generated/prisma/            generated Prisma client (not committed, built on npm install)
+    modules/
+      auth/
+        controllers/auth.controller.ts   reads the request, calls the service, sends the response
+        services/auth.service.ts         business rules: register, verify, resend, login, refresh, logout, me
+        services/token.service.ts        create and verify JWTs, store/revoke refresh tokens in Redis
+        services/otp.service.ts          OTP generation, Redis storage, verification, cooldown
+        services/email.service.ts        fetch template (Prisma), render, send
+        routes/auth.routes.ts            URL + validation middleware + controller
+        validators/auth.validator.ts     Zod schemas for request bodies
+```
+
+### 8.1 How a request flows
+
+```
+route (auth.routes.ts)
+  -> validateBody(Zod schema from validators/)    400 on invalid input
+  -> controller (controllers/)                    calls the service, then sendSuccess()
+  -> service (services/)                          business rules, Prisma queries, Redis
+       throws AppError(status, message)  ->  errorHandler  ->  standard error response
+```
+
+### 8.2 Adding a new feature module
+
+Create `src/modules/<feature>/` with the same four folders:
+
+1. `validators/<feature>.validator.ts`: Zod schemas.
+2. `services/<feature>.service.ts`: business rules using `prisma` directly. Throw `AppError` for failures.
+3. `controllers/<feature>.controller.ts`: call the service and respond with `sendSuccess`.
+4. `routes/<feature>.routes.ts`: an Express `Router` using `validateBody(schema)`. Add `authenticate` before the controller for routes that need a logged-in user, and read the user from `req.user` (`{ id, userType }`). Mount it in `src/app.ts`.
+
+If the feature needs new tables, add models in `prisma/models/` and run `npm run db:migrate`. Then add the endpoints to `src/docs/openapi.ts` and update this document.
+
+---
+
+## 9. Changelog
+
+| Date | Branch | Changes |
+|---|---|---|
+| 11 Dec 2026 | `feature/authentication` | CORS enabled for all origins with credentials (development setting, to be restricted before production). |
+| 11 Dec 2026 | `feature/authentication` | JWT authentication: login now returns an access token (2h) and a refresh token (1d), with lifetimes set in `.env`, and sets them as httpOnly cookies. New endpoints: `POST /api/auth/refresh-token` (rotation with reuse detection), `POST /api/auth/logout`, `GET /api/auth/me` (protected). New `authenticate` middleware. Refresh tokens stored in Redis. Swagger supports Bearer and cookie auth. |
+| 9 Dec 2026 | `feature/authentication` | Moved to the Prisma ORM: one model file per table, Prisma migrations and seed (`db:migrate`, `db:deploy`, `db:seed`, `db:studio`), `DIRECT_URL` for migrations. Removed the repository layer and `schema.sql`/`db:init`. The auth module is now split into `controllers/`, `services/`, `routes/` and `validators/`. API behaviour unchanged. |
+| 9 Dec 2026 | `feature/authentication` | Register, verify email (OTP), resend OTP and login endpoints. Standard response envelope, global error handling, Swagger UI, database-stored email templates, Redis OTP storage. |
+| 4 Dec 2026 | `main` | Project setup: Express 5, TypeScript, ES modules, PostgreSQL connection. |
