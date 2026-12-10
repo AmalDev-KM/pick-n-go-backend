@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  # Every pull request into develop: checks the code BEFORE it is merged.
+  pull_request:
+    branches: [develop]
+  # After a pull request is merged into develop: checks the merged result.
+  push:
+    branches: [develop]
+
+# Read-only access is all this workflow needs.
+permissions:
+  contents: read
+
+# A newer run for the same PR or branch cancels the older one.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & type-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: pick-n-go-backend
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: pick-n-go-backend/package-lock.json
+
+      # Clean install from package-lock.json. postinstall also generates the Prisma client.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Prisma schema
+        if: hashFiles('pick-n-go-backend/prisma/schema.prisma') != ''
+        run: npx prisma validate
+
+      - name: Type-check
+        run: npm run typecheck --if-present
+
+      - name: Build
+        run: npm run build
