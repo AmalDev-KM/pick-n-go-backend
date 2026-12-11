@@ -1,0 +1,41 @@
+import cookieParser from "cookie-parser";
+import cors from "cors";
+import express, { type Request, type Response } from "express";
+import swaggerUi from "swagger-ui-express";
+import { openApiDocument } from "./docs/openapi.js";
+import { errorHandler, notFoundHandler } from "./middlewares/errorHandler.js";
+import { authRouter } from "./modules/auth/routes/auth.routes.js";
+import { sendSuccess } from "./utils/apiResponse.js";
+
+export const app = express();
+
+// CORS: allow every origin for now (development).
+// origin: true echoes the caller's origin instead of "*", because browsers reject "*"
+// when cookies are sent. TODO: restrict to a list of allowed origins before production.
+app.use(cors({ origin: true, credentials: true }));
+
+app.use(express.json());
+app.use(cookieParser());
+
+// API documentation
+app.get("/api-docs.json", (_req: Request, res: Response) => {
+  res.json(openApiDocument);
+});
+app.use(
+  "/api-docs",
+  swaggerUi.serve,
+  swaggerUi.setup(openApiDocument, {
+    swaggerOptions: { persistAuthorization: true, withCredentials: true },
+  })
+);
+
+app.get("/", (req: Request, res: Response) => {
+  sendSuccess(req, res, 200, "pick-n-go-backend is running", { docs: "/api-docs" });
+});
+
+// Routes
+app.use("/api/auth", authRouter);
+
+// Must come after all routes
+app.use(notFoundHandler);
+app.use(errorHandler);

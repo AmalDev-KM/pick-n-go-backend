@@ -1,0 +1,17 @@
+model User {
+  id              Int       @id @default(autoincrement())
+  name            String    @db.VarChar(100)
+  /// Always stored lowercase.
+  email           String    @unique @db.VarChar(255)
+  passwordHash    String    @map("password_hash") @db.VarChar(255)
+  userTypeId      Int       @map("user_type_id")
+  isEmailVerified Boolean   @default(false) @map("is_email_verified")
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userType UserType @relation(fields: [userTypeId], references: [id])
+
+  @@index([userTypeId])
+  @@map("users")
+}

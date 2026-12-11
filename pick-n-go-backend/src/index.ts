@@ -1,23 +1,22 @@
-import express, { type Request, type Response } from "express";
-import { connectDB } from "./config/db.js";
+import { app } from "./app.js";
+import { connectDB } from "./config/prisma.js";
+import { verifyMailer } from "./config/mailer.js";
+import { connectRedis } from "./config/redis.js";
 
-const app = express();
 const PORT = process.env.PORT ?? 3000;
-
-app.use(express.json());
-
-app.get("/", (_req: Request, res: Response) => {
-  res.json({ message: "pick-n-go-backend is running" });
-});
 
 const startServer = async () => {
   try {
     await connectDB();
+    await connectRedis();
+    await verifyMailer();
+
     app.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);
+      console.log(`Swagger docs at http://localhost:${PORT}/api-docs`);
     });
   } catch (error) {
-    console.error("Failed to connect to the database:", error);
+    console.error("Failed to start the server:", error);
     process.exit(1);
   }
 };

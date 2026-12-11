@@ -1,0 +1,7 @@
+Hi {{name}},
+
+Thanks for signing up for Pick N Go. Your email verification code is: {{otp}}
+
+This code expires in {{expiryMinutes}} minutes.
+
+If you didn't create a Pick N Go account, you can safely ignore this email. Never share this code with anyone.
