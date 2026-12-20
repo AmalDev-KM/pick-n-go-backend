@@ -62,6 +62,8 @@ const sendVerificationOtp = async (user: PublicUser): Promise<void> => {
       name: user.name,
       otp,
       expiryMinutes: OTP_EXPIRY_SECONDS / 60,
+      email: user.email,
+      year: new Date().getFullYear(),
     },
   });
   await startResendCooldown("email_verification", user.id);

@@ -3,30 +3,23 @@
  * existing rows (including edited email templates) are never overwritten.
  * Usage: npm run db:seed
  */
-import { readFile } from "node:fs/promises";
 import { prisma } from "../src/config/prisma.js";
+import { loadEmailTemplates } from "./emailTemplates.js";
 
 const USER_TYPES = ["customer", "vendor", "admin"];
-
-const readTemplate = (fileName: string) =>
-  readFile(new URL(`./templates/${fileName}`, import.meta.url), "utf8");
 
 const seed = async () => {
   for (const name of USER_TYPES) {
     await prisma.userType.upsert({ where: { name }, update: {}, create: { name } });
   }
 
-  await prisma.emailTemplate.upsert({
-    where: { code: "EMAIL_VERIFICATION_OTP" },
-    update: {},
-    create: {
-      code: "EMAIL_VERIFICATION_OTP",
-      subject: "Verify your email - Pick N Go",
-      // Placeholders: {{name}}, {{otp}}, {{expiryMinutes}}
-      htmlBody: await readTemplate("emailVerificationOtp.html"),
-      textBody: await readTemplate("emailVerificationOtp.txt"),
-    },
-  });
+  for (const template of await loadEmailTemplates()) {
+    await prisma.emailTemplate.upsert({
+      where: { code: template.code },
+      update: {},
+      create: template,
+    });
+  }
 
   const userTypes = await prisma.userType.findMany({ orderBy: { id: "asc" } });
   const templates = await prisma.emailTemplate.findMany({ select: { code: true } });
