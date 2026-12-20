@@ -1,0 +1,58 @@
+name: Frontend CI
+
+on:
+  # Pull requests into develop that touch the frontend.
+  pull_request:
+    branches: [develop]
+    paths:
+      - "pick-n-go-frontend/**"
+      - ".github/workflows/frontend-ci.yml"
+  # After such a pull request is merged into develop.
+  push:
+    branches: [develop]
+    paths:
+      - "pick-n-go-frontend/**"
+      - ".github/workflows/frontend-ci.yml"
+
+# Read-only access is all this workflow needs.
+permissions:
+  contents: read
+
+# A newer run for the same PR or branch cancels the older one.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Frontend lint, type-check & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: pick-n-go-frontend
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: pick-n-go-frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check
+        run: npm run typecheck
+
+      # VITE_API_URL is not needed to compile; the app falls back to http://localhost:3000.
+      - name: Build
+        run: npm run build
