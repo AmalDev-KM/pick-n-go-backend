@@ -3,12 +3,7 @@
 # login cookies are not sent between different *.netlify.app sites.
 
 [build]
-  command = """
-    npm --prefix pick-n-go-backend ci --include=dev &&
-    npm --prefix pick-n-go-backend run build &&
-    npm --prefix pick-n-go-frontend ci --include=dev &&
-    npm --prefix pick-n-go-frontend run build
-  """
+  command = "npm --prefix pick-n-go-backend ci --include=dev && npm --prefix pick-n-go-backend run build && npm --prefix pick-n-go-frontend ci --include=dev && npm --prefix pick-n-go-frontend run build"
   publish = "pick-n-go-frontend/dist"
 
 [build.environment]
@@ -20,12 +15,7 @@
   directory = "pick-n-go-backend/netlify/functions"
   included_files = ["pick-n-go-backend/assets/email/**"]
 
-[[redirects]]
-  from = "/api/*"
-  to = "/.netlify/functions/api"
-  status = 200
-
-# React Router handles every other address.
+# React Router handles every address except /api/* (the function) and existing files.
 [[redirects]]
   from = "/*"
   to = "/index.html"

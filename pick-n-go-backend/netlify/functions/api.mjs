@@ -1,4 +1,5 @@
-// Runs the Express app as a Netlify Function. It answers /api/* on the live site (see netlify.toml).
+// Runs the Express app as a Netlify Function. It answers /api/* on the live site.
+import { withLambda } from "@netlify/aws-lambda-compat";
 import serverless from "serverless-http";
 import { app } from "../../dist/app.js";
 import { connectRedis } from "../../dist/config/redis.js";
@@ -8,7 +9,9 @@ connectRedis().catch((error) => console.error("Redis connection failed:", error)
 
 const handleRequest = serverless(app);
 
-export const handler = async (event, context) =>
+// withLambda keeps this file and the app as ES modules, and gives serverless-http
+// the event format it understands.
+export default withLambda((event, context) =>
   handleRequest(
     {
       ...event,
@@ -17,4 +20,7 @@ export const handler = async (event, context) =>
       requestContext: { identity: { sourceIp: event.headers["x-nf-client-connection-ip"] } },
     },
     context
-  );
+  )
+);
+
+export const config = { path: "/api/*" };
