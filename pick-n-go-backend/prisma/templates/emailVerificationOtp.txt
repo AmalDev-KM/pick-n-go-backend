@@ -1,7 +1,11 @@
-Hi {{name}},
+Welcome to Pick-n-go, {{name}}!
 
-Thanks for signing up for Pick N Go. Your email verification code is: {{otp}}
+You're one step away from shopping many sellers in one marketplace. Enter this one-time verification code to activate your account:
 
-This code expires in {{expiryMinutes}} minutes.
+{{otp}}
 
-If you didn't create a Pick N Go account, you can safely ignore this email. Never share this code with anyone.
+The code expires in {{expiryMinutes}} minutes.
+
+For your security, never share this one-time code with anyone. Pick-n-go support will never ask for it. If you didn't request this verification email, you can safely ignore it.
+
+(c) {{year}} Pick-n-go Marketplace. Sent to {{email}}

@@ -3,41 +3,96 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light only" />
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
   <title>Verify your email</title>
+  <!--[if !mso]><!-->
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&amp;family=Manrope:wght@700&amp;family=Public+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet" />
+  <!--<![endif]-->
+  <!--[if mso]>
+  <style>* { font-family: Arial, sans-serif !important; }</style>
+  <![endif]-->
+  <style>
+    @media only screen and (max-width: 480px) {
+      .page { padding: 16px 8px !important; }
+      .pad { padding-left: 20px !important; padding-right: 20px !important; }
+      .title { font-size: 24px !important; line-height: 32px !important; }
+      .code-box { padding: 24px 16px !important; }
+      .code { font-size: 32px !important; line-height: 38px !important; letter-spacing: 5px !important; padding-left: 5px !important; }
+    }
+  </style>
 </head>
-<body style="margin:0;padding:0;background-color:#f4f5f7;font-family:Arial,Helvetica,sans-serif;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f5f7;padding:32px 0;">
+<body style="margin:0;padding:0;background-color:#FFF8F6;">
+  <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">Enter your code to activate your account. It expires in {{expiryMinutes}} minutes.</div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#FFF8F6;">
     <tr>
-      <td align="center">
-        <table role="presentation" width="560" cellspacing="0" cellpadding="0" style="max-width:560px;width:100%;background-color:#ffffff;border-radius:12px;overflow:hidden;">
+      <td class="page" align="center" style="padding:40px 16px;">
+        <!--[if mso]><table role="presentation" width="576" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:576px;background-color:#FFFFFF;border:1px solid #ECD9D3;border-radius:24px;border-collapse:separate;overflow:hidden;">
+
+          <!-- Orange accent strip -->
           <tr>
-            <td style="background-color:#0f766e;padding:24px 32px;">
-              <h1 style="margin:0;color:#ffffff;font-size:22px;letter-spacing:0.5px;">Pick N Go</h1>
+            <td style="height:6px;line-height:6px;font-size:0;background-color:#A33600;border-radius:23px 23px 0 0;">&nbsp;</td>
+          </tr>
+
+          <!-- Header: logo and badge -->
+          <tr>
+            <td class="pad" style="padding:24px 32px;border-bottom:1px solid #EFDFDA;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td align="left" valign="middle">
+                    <img src="cid:pick-n-go-logo" width="138" height="32" alt="Pick-n-go" style="display:block;width:138px;height:32px;border:0;font-family:'Manrope',Arial,Helvetica,sans-serif;font-size:20px;font-weight:700;color:#251914;" />
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;padding:4px 12px;background-color:#FFE9E3;border-radius:9999px;font-family:'Public Sans',Arial,Helvetica,sans-serif;font-size:12px;line-height:16px;font-weight:500;letter-spacing:0.2px;color:#A33600;white-space:nowrap;">Verification Code</span>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
+
+          <!-- Welcome message -->
           <tr>
-            <td style="padding:32px;">
-              <p style="margin:0 0 16px;color:#111827;font-size:16px;">Hi {{name}},</p>
-              <p style="margin:0 0 24px;color:#374151;font-size:15px;line-height:1.6;">
-                Thanks for signing up. Use the code below to verify your email address.
-              </p>
-              <div style="text-align:center;margin:0 0 24px;">
-                <span style="display:inline-block;padding:16px 28px;background-color:#f0fdfa;border:2px dashed #0f766e;border-radius:10px;font-size:32px;font-weight:bold;letter-spacing:10px;color:#0f766e;">{{otp}}</span>
-              </div>
-              <p style="margin:0 0 8px;color:#374151;font-size:14px;line-height:1.6;">
-                This code expires in <strong>{{expiryMinutes}} minutes</strong>.
-              </p>
-              <p style="margin:0;color:#6b7280;font-size:13px;line-height:1.6;">
-                If you didn't create a Pick N Go account, you can safely ignore this email. Never share this code with anyone.
-              </p>
+            <td class="pad" style="padding:32px 32px 24px;">
+              <h1 class="title" style="margin:0 0 8px;font-family:'Manrope',Arial,Helvetica,sans-serif;font-size:32px;line-height:40px;font-weight:700;letter-spacing:-0.4px;color:#251914;word-break:break-word;">Welcome to Pick-n-go, {{name}}!</h1>
+              <p style="margin:0;font-family:'Public Sans',Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;color:#594139;">You&rsquo;re one step away from shopping many sellers in one marketplace. Enter the one-time verification code below to activate your account.</p>
             </td>
           </tr>
+
+          <!-- Verification code -->
           <tr>
-            <td style="background-color:#f9fafb;padding:16px 32px;color:#9ca3af;font-size:12px;text-align:center;">
-              This is an automated message. Please do not reply.
+            <td class="pad" style="padding:0 32px 24px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#3C2D28;border:1px solid #5B3020;border-radius:16px;border-collapse:separate;">
+                <tr>
+                  <td class="code-box" align="center" style="padding:32px;">
+                    <p style="margin:0 0 16px;font-family:'Public Sans',Arial,Helvetica,sans-serif;font-size:12px;line-height:16px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#FFB59B;">One-Time Verification Code</p>
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#2A1D18;border:1px solid #6A4B40;border-radius:12px;border-collapse:separate;">
+                      <tr>
+                        <td class="code" align="center" style="padding:16px 0 16px 10px;font-family:'JetBrains Mono',Consolas,Menlo,'Courier New',monospace;font-size:44px;line-height:52px;font-weight:700;letter-spacing:10px;color:#FFEDE7;white-space:nowrap;">{{otp}}</td>
+                      </tr>
+                    </table>
+                    <p style="margin:16px 0 0;font-family:'Public Sans',Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#D8C7C1;">Expires in {{expiryMinutes}} minutes</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Security note -->
+          <tr>
+            <td class="pad" style="padding:0 32px 32px;">
+              <p style="margin:0;padding-top:16px;border-top:1px solid #EFDFDA;font-family:'Public Sans',Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#594139;">For your security, never share this one-time code with anyone. Pick-n-go support will never ask for it. If you didn&rsquo;t request this verification email, you can safely ignore it.</p>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td class="pad" align="center" style="padding:24px 32px;background-color:#FFF1EC;border-top:1px solid #EFDFDA;border-radius:0 0 23px 23px;font-family:'Public Sans',Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;font-weight:500;color:#594139;word-break:break-word;">
+              &copy; {{year}} Pick-n-go Marketplace. Sent to <a href="mailto:{{email}}" style="color:#594139;text-decoration:none;">{{email}}</a>
             </td>
           </tr>
         </table>
+        <!--[if mso]></td></tr></table><![endif]-->
       </td>
     </tr>
   </table>
