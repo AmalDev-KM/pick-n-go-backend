@@ -7,15 +7,18 @@ const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2";
 
 interface PrimaryButtonProps extends ComponentProps<"button"> {
+  /** Material symbol shown before the label (e.g. "login"). */
+  leadingIcon?: string;
   /** Material symbol shown after the label (e.g. "arrow_forward"). */
   trailingIcon?: string;
   loading?: boolean;
   loadingText?: string;
 }
 
-/** Full-width orange call-to-action used on every auth card. */
+/** Full-width call-to-action in the primary colour, used on every auth form. */
 export const PrimaryButton = ({
   children,
+  leadingIcon,
   trailingIcon,
   loading = false,
   loadingText,
@@ -42,6 +45,7 @@ export const PrimaryButton = ({
       </>
     ) : (
       <>
+        {leadingIcon && <Icon name={leadingIcon} className="text-[20px]" />}
         <span>{children}</span>
         {trailingIcon && <Icon name={trailingIcon} className="text-[20px]" />}
       </>

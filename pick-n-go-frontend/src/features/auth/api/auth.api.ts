@@ -1,4 +1,4 @@
-import { api, type ApiResponse } from "../../../api/client";
+import { api, unwrap, type ApiResponse } from "../../../api/client";
 
 export interface UserType {
   id: number;
@@ -35,8 +35,6 @@ export interface LoginInput {
 
 /** Seconds the backend makes a user wait between OTP emails. */
 export const OTP_RESEND_COOLDOWN_SECONDS = 60;
-
-const unwrap = <T>(response: { data: ApiResponse<T> }): T => response.data.body as T;
 
 export const authApi = {
   /** Customer registration: userTypeId is left out, so the backend uses "customer". */

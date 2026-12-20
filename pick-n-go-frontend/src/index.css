@@ -61,6 +61,13 @@
   --color-light-inverse-on-surface: #ffede7;
   --color-light-inverse-primary: #ffb59b;
 
+  /* ---------- Admin console (dark surfaces) ---------- */
+  --color-admin-sidebar: #0a0a0a;
+  --color-admin-sidebar-surface: #171717;
+  --color-admin-sidebar-border: #262626;
+  --color-admin-sidebar-text: #f5f5f5;
+  --color-admin-sidebar-muted: #a3a3a3;
+
   /* ---------- Dark theme (defined for later use) ---------- */
   --color-dark-primary: #ffb59b;
   --color-dark-on-primary: #5b1b00;
@@ -197,6 +204,39 @@
       transform: translateX(4px);
     }
   }
+}
+
+/*
+ * Admin console colours ("admin-monochrome" in Stitch). Active while an admin page
+ * is shown: the same class names (bg-light-primary, ...) turn black and white.
+ */
+:root:has(.theme-admin) {
+  --color-light-primary: #0a0a0a;
+  --color-light-primary-container: #262626;
+  --color-light-on-primary-container: #ffffff;
+  --color-light-secondary: #404040;
+  --color-light-secondary-container: #e5e5e5;
+  --color-light-on-secondary-container: #0a0a0a;
+  --color-light-error: #b91c1c;
+  --color-light-error-container: #fee2e2;
+  --color-light-on-error-container: #7f1d1d;
+  --color-light-background: #f7f7f7;
+  --color-light-on-background: #0a0a0a;
+  --color-light-surface: #f7f7f7;
+  --color-light-surface-dim: #e5e5e5;
+  --color-light-surface-bright: #ffffff;
+  --color-light-surface-container-low: #f2f2f2;
+  --color-light-surface-container: #eaeaea;
+  --color-light-surface-container-high: #dfdfdf;
+  --color-light-surface-container-highest: #d4d4d4;
+  --color-light-on-surface: #0a0a0a;
+  --color-light-surface-variant: #e5e5e5;
+  --color-light-on-surface-variant: #404040;
+  --color-light-outline: #525252;
+  --color-light-outline-variant: #d4d4d4;
+  --color-light-inverse-surface: #0a0a0a;
+  --color-light-inverse-on-surface: #fafafa;
+  --color-light-inverse-primary: #d4d4d4;
 }
 
 /* Named transition durations from the design system. */

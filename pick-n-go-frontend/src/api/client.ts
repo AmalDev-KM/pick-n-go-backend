@@ -17,6 +17,9 @@ export interface ApiResponse<T = unknown> {
   path: string;
 }
 
+/** The payload of a successful response. */
+export const unwrap = <T>(response: { data: ApiResponse<T> }): T => response.data.body as T;
+
 /** A normalised error the UI can show without knowing about axios. */
 export interface ApiError {
   /** HTTP status, or null when the server could not be reached. */
@@ -43,6 +46,9 @@ export const api = axios.create({
 // Silent token refresh
 // ---------------------------------------------------------------------------
 
+/** Customers and admins have separate sessions (different cookies and endpoints). */
+export type SessionScope = "customer" | "admin";
+
 /** Requests that must never trigger a refresh-and-retry. */
 const NO_REFRESH_PATHS = [
   "/api/auth/login",
@@ -51,27 +57,38 @@ const NO_REFRESH_PATHS = [
   "/api/auth/resend-otp",
   "/api/auth/refresh-token",
   "/api/auth/logout",
+  "/api/admin/auth/login",
+  "/api/admin/auth/refresh-token",
+  "/api/admin/auth/logout",
 ];
 
 type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean };
 
-let refreshInFlight: Promise<void> | null = null;
-let onSessionExpired: (() => void) | null = null;
+interface Session {
+  refreshPath: string;
+  refreshInFlight: Promise<void> | null;
+  onExpired: (() => void) | null;
+}
 
-/** Registers a callback run when the session cannot be refreshed. */
-export const setOnSessionExpired = (callback: (() => void) | null): void => {
-  onSessionExpired = callback;
+const sessions: Record<SessionScope, Session> = {
+  customer: { refreshPath: "/api/auth/refresh-token", refreshInFlight: null, onExpired: null },
+  admin: { refreshPath: "/api/admin/auth/refresh-token", refreshInFlight: null, onExpired: null },
 };
 
-/** Calls /refresh-token once, even if several requests fail with 401 at the same time. */
-const refreshSession = (): Promise<void> => {
-  refreshInFlight ??= axios
-    .post(`${API_URL}/api/auth/refresh-token`, {}, { withCredentials: true })
+/** Registers a callback run when the session cannot be refreshed. */
+export const setOnSessionExpired = (scope: SessionScope, callback: (() => void) | null): void => {
+  sessions[scope].onExpired = callback;
+};
+
+/** Calls refresh-token once, even if several requests fail with 401 at the same time. */
+const refreshSession = (session: Session): Promise<void> => {
+  session.refreshInFlight ??= axios
+    .post(`${API_URL}${session.refreshPath}`, {}, { withCredentials: true })
     .then(() => undefined)
     .finally(() => {
-      refreshInFlight = null;
+      session.refreshInFlight = null;
     });
-  return refreshInFlight;
+  return session.refreshInFlight;
 };
 
 api.interceptors.response.use(
@@ -94,10 +111,11 @@ api.interceptors.response.use(
     }
 
     original._retry = true;
+    const session = sessions[url.startsWith("/api/admin/") ? "admin" : "customer"];
     try {
-      await refreshSession();
+      await refreshSession(session);
     } catch {
-      onSessionExpired?.();
+      session.onExpired?.();
       return Promise.reject(error);
     }
     return api(original);

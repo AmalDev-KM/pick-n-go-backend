@@ -28,11 +28,12 @@ const expiryOf = (token: string): Date => {
 /**
  * Creates an access + refresh token pair. The refresh token's id is stored
  * in Redis (expiring with the token) so it can be revoked or rotated.
+ * `persistent` is kept in the refresh token, so refreshing sets the same kind of cookies.
  */
-export const issueTokenPair = async (user: {
-  id: number;
-  userType: { name: string };
-}): Promise<AuthTokens> => {
+export const issueTokenPair = async (
+  user: { id: number; userType: { name: string } },
+  persistent = true
+): Promise<AuthTokens> => {
   const subject = String(user.id);
 
   const accessToken = jwt.sign({ type: "access", userType: user.userType.name }, jwtConfig.accessSecret, {
@@ -42,7 +43,7 @@ export const issueTokenPair = async (user: {
   });
 
   const tokenId = randomUUID();
-  const refreshToken = jwt.sign({ type: "refresh" }, jwtConfig.refreshSecret, {
+  const refreshToken = jwt.sign({ type: "refresh", persistent }, jwtConfig.refreshSecret, {
     algorithm: jwtConfig.algorithm,
     expiresIn: jwtConfig.refreshExpiresIn,
     subject,
@@ -86,7 +87,9 @@ export const verifyAccessToken = (token: string): AuthUser => {
 };
 
 /** Verifies a refresh token's signature and expiry (not whether it was revoked). */
-export const verifyRefreshToken = (token: string): { userId: number; tokenId: string } => {
+export const verifyRefreshToken = (
+  token: string
+): { userId: number; tokenId: string; persistent: boolean } => {
   try {
     const payload = jwt.verify(token, jwtConfig.refreshSecret, {
       algorithms: [jwtConfig.algorithm],
@@ -95,7 +98,11 @@ export const verifyRefreshToken = (token: string): { userId: number; tokenId: st
     if (payload.type !== "refresh" || !payload.sub || !payload.jti) {
       throw new Error("Not a refresh token");
     }
-    return { userId: Number(payload.sub), tokenId: payload.jti };
+    return {
+      userId: Number(payload.sub),
+      tokenId: payload.jti,
+      persistent: payload.persistent !== false,
+    };
   } catch {
     throw new AppError(401, "Invalid or expired refresh token. Please log in again");
   }

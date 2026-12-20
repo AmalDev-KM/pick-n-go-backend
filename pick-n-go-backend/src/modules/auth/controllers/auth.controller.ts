@@ -1,11 +1,7 @@
 import type { Request, Response } from "express";
 import { AppError } from "../../../utils/AppError.js";
 import { sendSuccess } from "../../../utils/apiResponse.js";
-import {
-  clearAuthCookies,
-  REFRESH_TOKEN_COOKIE,
-  setAuthCookies,
-} from "../../../utils/authCookies.js";
+import { clearAuthCookies, setAuthCookies, USER_COOKIES } from "../../../utils/authCookies.js";
 import {
   getCurrentUser,
   loginUser,
@@ -19,7 +15,7 @@ import { OTP_EXPIRY_SECONDS } from "../services/otp.service.js";
 
 /** Refresh token from the cookie first, then from the JSON body. */
 const readRefreshToken = (req: Request): string | undefined =>
-  req.cookies?.[REFRESH_TOKEN_COOKIE] || req.body?.refreshToken;
+  req.cookies?.[USER_COOKIES.refreshName] || req.body?.refreshToken;
 
 export const register = async (req: Request, res: Response) => {
   const { user, verificationEmailSent } = await registerUser(req.body);
@@ -48,8 +44,8 @@ export const resendOtp = async (req: Request, res: Response) => {
 };
 
 export const login = async (req: Request, res: Response) => {
-  const { user, tokens } = await loginUser(req.body);
-  setAuthCookies(res, tokens);
+  const { user, tokens } = await loginUser(req.body, "user");
+  setAuthCookies(res, USER_COOKIES, tokens);
   sendSuccess(req, res, 200, "Login successful", { user, tokens });
 };
 
@@ -59,14 +55,14 @@ export const refreshToken = async (req: Request, res: Response) => {
     throw new AppError(401, "Refresh token is required");
   }
 
-  const tokens = await refreshSession(token);
-  setAuthCookies(res, tokens);
+  const { tokens } = await refreshSession(token, "user");
+  setAuthCookies(res, USER_COOKIES, tokens);
   sendSuccess(req, res, 200, "Token refreshed successfully", { tokens });
 };
 
 export const logout = async (req: Request, res: Response) => {
   await logoutSession(readRefreshToken(req));
-  clearAuthCookies(res);
+  clearAuthCookies(res, USER_COOKIES);
   sendSuccess(req, res, 200, "Logged out successfully");
 };
 

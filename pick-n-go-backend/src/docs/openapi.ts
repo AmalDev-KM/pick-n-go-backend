@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { adminLoginSchema } from "../modules/adminAuth/validators/adminAuth.validator.js";
 import {
   loginSchema,
   refreshTokenSchema,
@@ -52,6 +53,14 @@ const exampleUser = (verified: boolean) => ({
   updatedAt: verified ? "2026-12-09T10:17:02.000Z" : "2026-12-09T10:15:30.000Z",
 });
 
+const exampleAdmin = {
+  ...exampleUser(true),
+  id: 2,
+  name: "Pick-n-go Admin",
+  email: "admin@example.com",
+  userType: { id: 3, name: "admin" },
+};
+
 const validationFailed = (path: string, field: string, message: string) =>
   envelope("Validation failed", {
     statusCode: 400,
@@ -67,6 +76,10 @@ const LOGIN = "/api/auth/login";
 const REFRESH = "/api/auth/refresh-token";
 const LOGOUT = "/api/auth/logout";
 const ME = "/api/auth/me";
+const ADMIN_LOGIN = "/api/admin/auth/login";
+const ADMIN_REFRESH = "/api/admin/auth/refresh-token";
+const ADMIN_LOGOUT = "/api/admin/auth/logout";
+const ADMIN_ME = "/api/admin/auth/me";
 
 const exampleTokens = {
   tokenType: "Bearer",
@@ -90,6 +103,10 @@ export const openApiDocument = {
     {
       name: "Auth",
       description: "Registration, email verification, login, tokens and logout",
+    },
+    {
+      name: "Admin Auth",
+      description: "Login, tokens and logout for the admin console. Uses its own cookies",
     },
   ],
   paths: {
@@ -239,7 +256,9 @@ export const openApiDocument = {
       post: {
         tags: ["Auth"],
         summary: "Log in",
-        description: "Checks email and password. The email must be verified first.",
+        description:
+          "For customers and vendors. Checks email and password. The email must be verified first. " +
+          "Admin accounts get a 401 here and must use `/api/admin/auth/login`.",
         requestBody: {
           required: true,
           content: {
@@ -359,6 +378,124 @@ export const openApiDocument = {
         },
       },
     },
+    [ADMIN_LOGIN]: {
+      post: {
+        tags: ["Admin Auth"],
+        summary: "Admin log in",
+        description:
+          "Only admin accounts can log in here. Sets the `adminAccessToken` and `adminRefreshToken` cookies. " +
+          "With `rememberMe: false` they are dropped when the browser closes. " +
+          "After 5 wrong attempts the email + IP address is blocked for 15 minutes.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: fromZod(adminLoginSchema),
+              example: { email: "admin@example.com", password: "StrongPass123", rememberMe: true },
+            },
+          },
+        },
+        responses: {
+          200: envelope("Login successful", {
+            statusCode: 200,
+            message: "Login successful",
+            body: { user: exampleAdmin, tokens: exampleTokens },
+            path: ADMIN_LOGIN,
+          }),
+          400: validationFailed(ADMIN_LOGIN, "password", "Password is required"),
+          401: envelope("Wrong email or password, or not an admin account", {
+            statusCode: 401,
+            message: "Invalid email or password",
+            path: ADMIN_LOGIN,
+          }),
+          429: envelope("Too many wrong attempts", {
+            statusCode: 429,
+            message: "Too many failed attempts. Please try again in 15 minute(s)",
+            body: { retryAfterSeconds: 900 },
+            path: ADMIN_LOGIN,
+          }),
+        },
+      },
+    },
+    [ADMIN_REFRESH]: {
+      post: {
+        tags: ["Admin Auth"],
+        summary: "Get a new admin token pair",
+        description:
+          "Same rules as `/api/auth/refresh-token`, but reads the `adminRefreshToken` cookie and only accepts admin tokens.",
+        requestBody: {
+          required: false,
+          content: {
+            "application/json": {
+              schema: fromZod(refreshTokenSchema),
+              example: { refreshToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." },
+            },
+          },
+        },
+        responses: {
+          200: envelope("Tokens refreshed", {
+            statusCode: 200,
+            message: "Token refreshed successfully",
+            body: { tokens: exampleTokens },
+            path: ADMIN_REFRESH,
+          }),
+          401: envelope("Missing, invalid, expired, already used or non-admin refresh token", {
+            statusCode: 401,
+            message: "Invalid or expired refresh token. Please log in again",
+            path: ADMIN_REFRESH,
+          }),
+        },
+      },
+    },
+    [ADMIN_LOGOUT]: {
+      post: {
+        tags: ["Admin Auth"],
+        summary: "Admin log out",
+        description: "Revokes the admin refresh token and clears both admin cookies. Always succeeds.",
+        requestBody: {
+          required: false,
+          content: {
+            "application/json": {
+              schema: fromZod(refreshTokenSchema),
+              example: { refreshToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." },
+            },
+          },
+        },
+        responses: {
+          200: envelope("Logged out", {
+            statusCode: 200,
+            message: "Logged out successfully",
+            path: ADMIN_LOGOUT,
+          }),
+        },
+      },
+    },
+    [ADMIN_ME]: {
+      get: {
+        tags: ["Admin Auth"],
+        summary: "Get the logged-in admin",
+        description: "Protected, admins only. Accepts a Bearer token or the `adminAccessToken` cookie.",
+        security: [{ bearerAuth: [] }, { adminCookieAuth: [] }],
+        responses: {
+          200: envelope("Current admin", {
+            statusCode: 200,
+            message: "Current admin fetched successfully",
+            body: { user: exampleAdmin },
+            path: ADMIN_ME,
+          }),
+          401: envelope("Missing, invalid or expired access token", {
+            statusCode: 401,
+            message: "Access token expired",
+            path: ADMIN_ME,
+          }),
+          403: envelope("Logged in, but not as an admin", {
+            statusCode: 403,
+            message: "Admin access required",
+            path: ADMIN_ME,
+          }),
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {
@@ -373,6 +510,12 @@ export const openApiDocument = {
         in: "cookie",
         name: "accessToken",
         description: "Set automatically by login.",
+      },
+      adminCookieAuth: {
+        type: "apiKey",
+        in: "cookie",
+        name: "adminAccessToken",
+        description: "Set automatically by admin login.",
       },
     },
     schemas: {
