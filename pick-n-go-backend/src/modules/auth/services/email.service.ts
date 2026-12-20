@@ -1,4 +1,4 @@
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { mailFrom, mailTransporter } from "../../../config/mailer.js";
 import { prisma } from "../../../config/prisma.js";
 import { renderTemplate, type TemplateVariables } from "../../../utils/templateRenderer.js";
@@ -13,7 +13,9 @@ export type EmailTemplateCode = (typeof EmailTemplateCode)[keyof typeof EmailTem
 /** Logo shown in emails. Templates use it with <img src="cid:pick-n-go-logo">. */
 const LOGO_ATTACHMENT = {
   filename: "pick-n-go-logo.png",
-  path: fileURLToPath(new URL("../../../../assets/email/pick-n-go-logo.png", import.meta.url)),
+  // From the folder the app runs in. Netlify merges the code into one file, so a path
+  // relative to this file would not work there.
+  path: resolve("assets/email/pick-n-go-logo.png"),
   cid: "pick-n-go-logo",
   contentDisposition: "inline" as const,
 };

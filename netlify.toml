@@ -1,0 +1,22 @@
+# One Netlify site for both projects: the web app is served as static files and the
+# Express API runs as a function under /api. They must share one address, because the
+# login cookies are not sent between different *.netlify.app sites.
+
+[build]
+  command = "npm --prefix pick-n-go-backend ci --include=dev && npm --prefix pick-n-go-backend run build && npm --prefix pick-n-go-frontend ci --include=dev && npm --prefix pick-n-go-frontend run build"
+  publish = "pick-n-go-frontend/dist"
+
+[build.environment]
+  NODE_VERSION = "24"
+  # The API is on the same address as the web app.
+  VITE_API_URL = "/"
+
+[functions]
+  directory = "pick-n-go-backend/netlify/functions"
+  included_files = ["pick-n-go-backend/assets/email/**"]
+
+# React Router handles every address except /api/* (the function) and existing files.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

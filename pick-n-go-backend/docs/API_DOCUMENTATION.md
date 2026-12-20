@@ -5,6 +5,7 @@
 | **Version** | 1.0.0 |
 | **Last updated** | 20 December 2026 |
 | **Base URL (local)** | `http://localhost:3000` |
+| **Base URL (live)** | `https://pick-n-go-store.netlify.app` (see 9.4) |
 | **Interactive docs (Swagger)** | `http://localhost:3000/api-docs` |
 | **OpenAPI JSON** | `http://localhost:3000/api-docs.json` |
 
@@ -54,7 +55,7 @@ Create `pick-n-go-backend/.env` (never commit it — it is in `.gitignore`):
 | `ADMIN_NAME` | No | `Pick-n-go Admin` | Name of the first admin (default `Pick-n-go Admin`) |
 | `ADMIN_EMAIL` | For the seed | `admin@example.com` | Email of the first admin, used to log in. Must not belong to a customer or vendor |
 | `ADMIN_PASSWORD` | For the seed | A strong password | Password of the first admin, 8–72 characters |
-| `NODE_ENV` | No | `development` | Set to `production` in production. This makes auth cookies HTTPS-only (`Secure`) |
+| `NODE_ENV` | No | `development` | Set to `production` on the live site. This makes auth cookies HTTPS-only (`Secure`), allows no other website to call the API (2.4) and hides Swagger |
 
 > **Gmail App Password:** turn on 2-Step Verification for the Google account, then create an App Password at https://myaccount.google.com/apppasswords.
 >
@@ -93,7 +94,9 @@ When the server starts it:
 
 ### 2.4 CORS (calling the API from a frontend)
 
-CORS is **open to every origin for now**, so any frontend (for example a React app on `http://localhost:5173`) can call the API during development.
+**In development**, CORS is open to every origin, so any frontend (for example a React app on `http://localhost:5173`) can call the API. The table below describes this.
+
+**In production** (`NODE_ENV=production`), CORS is off: the web app and the API share one address, and browsers block other websites from reading the API.
 
 | Setting | Value |
 |---|---|
@@ -110,9 +113,7 @@ CORS is **open to every origin for now**, so any frontend (for example a React a
 - `fetch`: `fetch(url, { credentials: "include" })`
 - axios: `axios.create({ withCredentials: true })`
 
-> **Before production:** replace "allow all" with a list of allowed frontend origins. Allowing every origin together with cookies lets any website make requests on behalf of a logged-in visitor.
->
-> **Cookies across different domains:** the auth cookies use `SameSite=Lax`, which works when the frontend and API are on the same site (for example `localhost:5173` → `localhost:3000`, or `app.example.com` → `api.example.com`). If they are deployed on completely different domains, the cookies will need `SameSite=None; Secure`. Until then, use the Bearer header.
+> **Cookies across different domains:** the auth cookies use `SameSite=Lax`, which works when the frontend and API are on the same site (for example `localhost:5173` → `localhost:3000`, or `app.example.com` → `api.example.com`). Two separate `*.netlify.app` sites count as different sites, so there the cookies would not be sent. That is why both projects are hosted on one Netlify site.
 
 ---
 
@@ -697,6 +698,7 @@ pick-n-go-backend/
   tsconfig.json                  editor/type-check config (all TS files, no output)
   tsconfig.build.json            build config (src/ -> dist/)
   assets/email/                  logo attached to emails
+  netlify/functions/api.mjs      runs the Express app on Netlify (live site only)
   docs/                          documentation source (Markdown) and PDF builder
   prisma/
     schema.prisma                generator + datasource
@@ -817,6 +819,33 @@ CI uses **no secrets**. It never connects to the database, Redis or Gmail, and i
 
 **Frontend workflow.** `.github/workflows/frontend-ci.yml` runs job **Frontend lint, type-check & build** (in `pick-n-go-frontend/`, on Node.js 24): `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build`. It only runs when a pull request or push to `develop` changes `pick-n-go-frontend/**` (or the workflow file itself). It is not a required check, so backend-only pull requests are never blocked waiting for it. It uses no secrets.
 
+### 9.4 Hosting (Netlify)
+
+The live site is **https://pick-n-go-store.netlify.app**. One Netlify site serves both projects, set up in `netlify.toml` at the repository root:
+
+| Address | What answers |
+|---|---|
+| `/api/*` | The Express app, as a Netlify Function (`pick-n-go-backend/netlify/functions/api.mjs`). `src/index.ts` is not used there |
+| Everything else | The built web app (`pick-n-go-frontend/dist`). Unknown addresses get `index.html`, so React Router handles them |
+
+- **Settings:** the live values of the variables in 2.1 are stored in Netlify under **Project configuration → Environment variables**, never in the repository. The live site has its own JWT secrets. `PORT`, `DIRECT_URL` and `ADMIN_*` are not needed there. After changing a value, publish again.
+- **Shared data:** the live site uses the **same database and Redis** as local development. Create separate ones before real customers use it.
+- **Database changes** are not applied by publishing. Run `npm run db:deploy` first.
+- **Region:** functions run in Ohio (US) and the database is in Singapore, so API calls are slower than locally.
+- **Access:** the live address is public. Preview addresses need a Netlify login.
+
+**Publishing a new version** is done by hand, from an up-to-date `develop`:
+
+```bash
+git clone --branch develop https://github.com/AmalDev-KM/pick-n-go-backend.git live
+cd live
+npx netlify-cli login
+npx netlify-cli link --name pick-n-go-store
+npx netlify-cli deploy --prod
+```
+
+Use a fresh clone as shown, not your working folder: the build reinstalls all packages, which breaks running dev servers.
+
 ---
 
 ## 10. Frontend (web app)
@@ -838,7 +867,7 @@ The web app (customer pages and admin console) lives in `pick-n-go-frontend/` in
 ### 10.2 Running it
 
 1. Start the backend (`npm run dev` in `pick-n-go-backend/`).
-2. In `pick-n-go-frontend/`, copy `.env.example` to `.env` and set `VITE_API_URL` to the backend URL (default `http://localhost:3000`, no trailing slash).
+2. In `pick-n-go-frontend/`, copy `.env.example` to `.env` and set `VITE_API_URL` to the backend URL (default `http://localhost:3000`). On the live site it is `/`, meaning the same address as the web app.
 3. `npm install`, then `npm run dev`, and open `http://localhost:5173`.
 
 | Command | What it does |
@@ -953,6 +982,7 @@ pick-n-go-frontend/
 
 | Date | Branch | Changes |
 |---|---|---|
+| 20 Dec 2026 | `feature/netlify-hosting` | Live site on Netlify: the web app and the API share one address. In production, other websites can't call the API and Swagger is hidden. See 9.4. |
 | 20 Dec 2026 | `feature/admin-login` | Admin login. New endpoints under `/api/admin/auth` (login, refresh-token, logout, me) with their own cookies, the `authenticateAdmin` middleware, and a 15-minute block after 5 failed logins. `npm run db:seed` creates the first admin from `ADMIN_*` in `.env`. Admin accounts can no longer use the customer login. New pages `/admin/login` and `/admin` (Stitch designs); the dashboard shows sample data for now. Database connections now time out after 8 seconds and stay open for 4 minutes when idle. |
 | 20 Dec 2026 | `feature/frontend-auth` | New OTP email design from Stitch, with the logo attached inside the email and the subject changed to "Verify your email - Pick-n-go". New placeholders `{{email}}` and `{{year}}`. New command `npm run db:update-templates`. No API changes. |
 | 19 Dec 2026 | `feature/frontend-auth` | New React frontend (`pick-n-go-frontend/`) built from the Stitch designs: customer Register, Verify email (OTP) and Login pages, connected to the auth API with cookie sessions, silent token refresh and route guards. Google/Apple sign-in, Forgot Password and Terms/Privacy links are shown but not working yet. The login page opens with empty fields (no email carried over from verification, and the browser's password-manager autofill blocked on page load). New **Frontend CI** workflow (lint, type-check, build) that runs only when the frontend changes. No backend API changes. |
