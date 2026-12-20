@@ -29,7 +29,8 @@ export interface ApiError {
   body: Record<string, unknown> | null;
 }
 
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+// Without a trailing slash, so "/" means "the same address as the web app" (the live site).
+const API_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 
 /**
  * Shared axios instance. `withCredentials` makes the browser send and store the
