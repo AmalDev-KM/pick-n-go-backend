@@ -4,6 +4,7 @@ import express, { type Request, type Response } from "express";
 import swaggerUi from "swagger-ui-express";
 import { openApiDocument } from "./docs/openapi.js";
 import { errorHandler, notFoundHandler } from "./middlewares/errorHandler.js";
+import { adminAuthRouter } from "./modules/adminAuth/routes/adminAuth.routes.js";
 import { authRouter } from "./modules/auth/routes/auth.routes.js";
 import { sendSuccess } from "./utils/apiResponse.js";
 
@@ -35,6 +36,7 @@ app.get("/", (req: Request, res: Response) => {
 
 // Routes
 app.use("/api/auth", authRouter);
+app.use("/api/admin/auth", adminAuthRouter);
 
 // Must come after all routes
 app.use(notFoundHandler);

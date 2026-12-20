@@ -1,7 +1,7 @@
-import bcrypt from "bcryptjs";
 import { prisma } from "../../../config/prisma.js";
 import { Prisma } from "../../../generated/prisma/client.js";
 import { AppError } from "../../../utils/AppError.js";
+import { hashPassword, verifyPassword } from "../../../utils/password.js";
 import type {
   LoginInput,
   RegisterInput,
@@ -26,13 +26,14 @@ import {
   type AuthTokens,
 } from "./token.service.js";
 
-const BCRYPT_ROUNDS = 10;
 const DEFAULT_USER_TYPE = "customer";
 const SELF_REGISTRATION_BLOCKED_TYPES = ["admin"];
 
-// Compared against when the email doesn't exist, so login takes the same
-// time whether or not the account exists.
-const DUMMY_PASSWORD_HASH = bcrypt.hashSync("dummy-password-for-timing", BCRYPT_ROUNDS);
+/** Which login is used: "admin" accepts only admins, "user" accepts everyone else. */
+export type LoginScope = "user" | "admin";
+
+const isAllowedIn = (scope: LoginScope, userTypeName: string): boolean =>
+  (userTypeName === "admin") === (scope === "admin");
 
 /** User fields that are safe to return to clients (never the password hash). */
 const publicUserSelect = {
@@ -90,7 +91,7 @@ export const registerUser = async (
     throw new AppError(409, "An account with this email already exists");
   }
 
-  const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
+  const passwordHash = await hashPassword(input.password);
 
   let user: PublicUser;
   try {
@@ -181,19 +182,19 @@ export const resendVerificationOtp = async (input: ResendOtpInput): Promise<void
 };
 
 export const loginUser = async (
-  input: LoginInput
+  input: LoginInput,
+  scope: LoginScope,
+  persistent = true
 ): Promise<{ user: PublicUser; tokens: AuthTokens }> => {
   const record = await prisma.user.findUnique({
     where: { email: input.email },
     select: { ...publicUserSelect, passwordHash: true },
   });
 
-  const passwordMatches = await bcrypt.compare(
-    input.password,
-    record?.passwordHash ?? DUMMY_PASSWORD_HASH
-  );
+  const passwordMatches = await verifyPassword(input.password, record?.passwordHash);
 
-  if (!record || !passwordMatches) {
+  // A wrong role gets the same error, so it doesn't reveal that the account exists.
+  if (!record || !passwordMatches || !isAllowedIn(scope, record.userType.name)) {
     throw new AppError(401, "Invalid email or password");
   }
   if (!record.isEmailVerified) {
@@ -201,7 +202,7 @@ export const loginUser = async (
   }
 
   const { passwordHash: _omit, ...user } = record;
-  const tokens = await issueTokenPair(user);
+  const tokens = await issueTokenPair(user, persistent);
   return { user, tokens };
 };
 
@@ -209,8 +210,20 @@ export const loginUser = async (
  * Exchanges a refresh token for a new token pair (rotation). Each refresh
  * token works once; reusing one revokes all of the user's sessions.
  */
-export const refreshSession = async (refreshToken: string): Promise<AuthTokens> => {
-  const { userId, tokenId } = verifyRefreshToken(refreshToken);
+export const refreshSession = async (
+  refreshToken: string,
+  scope: LoginScope
+): Promise<{ tokens: AuthTokens; persistent: boolean }> => {
+  const { userId, tokenId, persistent } = verifyRefreshToken(refreshToken);
+
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: publicUserSelect });
+  if (!user) {
+    throw new AppError(401, "User no longer exists. Please log in again");
+  }
+  // Checked before the token is used up, so a token sent to the wrong login stays valid.
+  if (!isAllowedIn(scope, user.userType.name)) {
+    throw new AppError(401, "Invalid or expired refresh token. Please log in again");
+  }
 
   const wasActive = await consumeRefreshToken(userId, tokenId);
   if (!wasActive) {
@@ -220,15 +233,11 @@ export const refreshSession = async (refreshToken: string): Promise<AuthTokens> 
     throw new AppError(401, "Refresh token has already been used or revoked. Please log in again");
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: publicUserSelect });
-  if (!user) {
-    throw new AppError(401, "User no longer exists. Please log in again");
-  }
   if (!user.isEmailVerified) {
     throw new AppError(403, "Email is not verified. Please verify your email before logging in");
   }
 
-  return issueTokenPair(user);
+  return { tokens: await issueTokenPair(user, persistent), persistent };
 };
 
 /** Revokes the given refresh token. Never fails, so logout always succeeds. */

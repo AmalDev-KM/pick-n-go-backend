@@ -1,11 +1,31 @@
 import type { CookieOptions, Response } from "express";
 import { isProduction } from "../config/jwt.js";
 
-export const ACCESS_TOKEN_COOKIE = "accessToken";
-export const REFRESH_TOKEN_COOKIE = "refreshToken";
+interface SessionCookies {
+  accessName: string;
+  accessPath: string;
+  refreshName: string;
+  /** The refresh token is only sent to the auth endpoints that need it. */
+  refreshPath: string;
+}
 
-// The refresh token is only sent to the auth endpoints that need it.
-const REFRESH_TOKEN_PATH = "/api/auth";
+/**
+ * Customers/vendors and admins use different cookies, so both can be signed in
+ * in the same browser, and admin cookies are only sent to /api/admin.
+ */
+export const USER_COOKIES: SessionCookies = {
+  accessName: "accessToken",
+  accessPath: "/",
+  refreshName: "refreshToken",
+  refreshPath: "/api/auth",
+};
+
+export const ADMIN_COOKIES: SessionCookies = {
+  accessName: "adminAccessToken",
+  accessPath: "/api/admin",
+  refreshName: "adminRefreshToken",
+  refreshPath: "/api/admin/auth",
+};
 
 const baseOptions: CookieOptions = {
   httpOnly: true, // not readable from page JavaScript
@@ -13,28 +33,31 @@ const baseOptions: CookieOptions = {
   sameSite: "lax",
 };
 
+/** persistent: false leaves out the expiry, so the browser drops the cookies when it closes. */
 export const setAuthCookies = (
   res: Response,
+  cookies: SessionCookies,
   tokens: {
     accessToken: string;
     accessTokenExpiresAt: Date;
     refreshToken: string;
     refreshTokenExpiresAt: Date;
-  }
+  },
+  persistent = true
 ): void => {
-  res.cookie(ACCESS_TOKEN_COOKIE, tokens.accessToken, {
+  res.cookie(cookies.accessName, tokens.accessToken, {
     ...baseOptions,
-    path: "/",
-    expires: tokens.accessTokenExpiresAt,
+    path: cookies.accessPath,
+    ...(persistent && { expires: tokens.accessTokenExpiresAt }),
   });
-  res.cookie(REFRESH_TOKEN_COOKIE, tokens.refreshToken, {
+  res.cookie(cookies.refreshName, tokens.refreshToken, {
     ...baseOptions,
-    path: REFRESH_TOKEN_PATH,
-    expires: tokens.refreshTokenExpiresAt,
+    path: cookies.refreshPath,
+    ...(persistent && { expires: tokens.refreshTokenExpiresAt }),
   });
 };
 
-export const clearAuthCookies = (res: Response): void => {
-  res.clearCookie(ACCESS_TOKEN_COOKIE, { ...baseOptions, path: "/" });
-  res.clearCookie(REFRESH_TOKEN_COOKIE, { ...baseOptions, path: REFRESH_TOKEN_PATH });
+export const clearAuthCookies = (res: Response, cookies: SessionCookies): void => {
+  res.clearCookie(cookies.accessName, { ...baseOptions, path: cookies.accessPath });
+  res.clearCookie(cookies.refreshName, { ...baseOptions, path: cookies.refreshPath });
 };

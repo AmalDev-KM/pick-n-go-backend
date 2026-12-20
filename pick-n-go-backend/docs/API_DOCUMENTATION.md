@@ -51,6 +51,9 @@ Create `pick-n-go-backend/.env` (never commit it — it is in `.gitignore`):
 | `JWT_REFRESH_SECRET` | Yes | 128 random hex characters | Signs refresh tokens. Must be **different** from the access secret |
 | `JWT_ACCESS_EXPIRES_IN` | No | `2h` | Access token lifetime (default `2h`) |
 | `JWT_REFRESH_EXPIRES_IN` | No | `1d` | Refresh token lifetime (default `1d`) |
+| `ADMIN_NAME` | No | `Pick-n-go Admin` | Name of the first admin (default `Pick-n-go Admin`) |
+| `ADMIN_EMAIL` | For the seed | `admin@example.com` | Email of the first admin, used to log in. Must not belong to a customer or vendor |
+| `ADMIN_PASSWORD` | For the seed | A strong password | Password of the first admin, 8–72 characters |
 | `NODE_ENV` | No | `development` | Set to `production` in production. This makes auth cookies HTTPS-only (`Secure`) |
 
 > **Gmail App Password:** turn on 2-Step Verification for the Google account, then create an App Password at https://myaccount.google.com/apppasswords.
@@ -66,7 +69,7 @@ Create `pick-n-go-backend/.env` (never commit it — it is in `.gitignore`):
 | `npm install` | Install dependencies (also generates the Prisma client) |
 | `npm run db:migrate` | Development: create a migration from model changes and apply it (`prisma migrate dev`) |
 | `npm run db:deploy` | Production: apply pending migrations (`prisma migrate deploy`) |
-| `npm run db:seed` | Insert master data (user types, email templates). Safe to run any number of times |
+| `npm run db:seed` | Insert master data (user types, email templates) and create the first admin. Safe to run any number of times |
 | `npm run db:update-templates` | **Overwrite** the email templates in the database with the files in `prisma/templates/` |
 | `npm run db:generate` | Regenerate the Prisma client after changing models |
 | `npm run db:studio` | Open Prisma Studio to browse and edit data in the browser |
@@ -175,10 +178,10 @@ When input is invalid, the API returns **400** and lists **every** invalid field
 | 201 | Resource created (registration) |
 | 400 | Invalid input, wrong OTP or expired OTP |
 | 401 | Wrong email or password, or a missing, invalid or expired token |
-| 403 | Action not allowed (admin self-registration, unverified email at login or refresh) |
+| 403 | Action not allowed (admin self-registration, unverified email at login or refresh, non-admin on an admin endpoint) |
 | 404 | User or route not found |
 | 409 | Conflict (email already registered, email already verified) |
-| 429 | Too many requests (OTP attempts exceeded, resend cooldown) |
+| 429 | Too many requests (OTP attempts exceeded, resend cooldown, too many failed admin logins) |
 | 500 | Unexpected server error |
 | 502 | The email provider could not send the email |
 
@@ -278,6 +281,25 @@ Redis keys used for tokens:
 | Key | Contents | Expiry |
 |---|---|---|
 | `refresh_token:<userId>:<jti>` | `1` | Same as the refresh token |
+
+### 4.3 Admin accounts and sessions
+
+**Creating the first admin.** Nobody can register as an admin. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (and optionally `ADMIN_NAME`) in `.env`, then run `npm run db:seed`. The account is created with a verified email. If **any** admin already exists, the seed leaves it unchanged, so editing `.env` later does not change the password.
+
+**Separate logins.** Customers and vendors use `/api/auth`, admins use `/api/admin/auth`. Each login and refresh accepts only its own accounts. A wrong role gets the same **401 "Invalid email or password"** as a wrong password, so it does not reveal that the account exists.
+
+**Separate cookies.** A customer and an admin can be logged in side by side in the same browser:
+
+| | Customer / vendor | Admin |
+|---|---|---|
+| Access cookie | `accessToken`, path `/` | `adminAccessToken`, path `/api/admin` |
+| Refresh cookie | `refreshToken`, path `/api/auth` | `adminRefreshToken`, path `/api/admin/auth` |
+
+Token lifetimes, rotation, reuse detection and the other cookie settings are the same as in 4.2. With `rememberMe: false` the admin cookies have no expiry date, so the browser drops them when it closes. Refreshing keeps that choice (stored in the refresh token as `persistent`).
+
+**Protecting an admin endpoint.** Put `authenticateAdmin` (`src/middlewares/authenticate.ts`) before the controller. No valid token gives **401**; a valid token of a non-admin gives **403 "Admin access required"**.
+
+**Failed logins.** After **5** wrong attempts for the same email and IP address, admin login is blocked for **15 minutes** (429). A successful login resets the count. It is stored in Redis as `login_attempts:admin:<email>:<ip>`. If the API runs behind a proxy or load balancer, set Express's `trust proxy`, otherwise every visitor appears to have the proxy's IP address.
 
 ---
 
@@ -550,6 +572,19 @@ Returns the logged-in user. Send the access token as `Authorization: Bearer <acc
 
 **Trying it in Swagger:** call **login** first. Then either run `/me` directly, because the browser sends the cookie, or click **Authorize**, paste the `accessToken` value and run `/me`.
 
+### 5.8 Admin endpoints (`/api/admin/auth`)
+
+For the admin console. See **4.3** for how admin accounts and sessions work.
+
+| Endpoint | Body | Success | Errors |
+|---|---|---|---|
+| `POST /login` | `email`, `password`, `rememberMe` (optional boolean, default `true`) | **200** `Login successful` with `user` and `tokens`, sets the admin cookies | **400** validation, **401** `Invalid email or password` (also for non-admin accounts), **429** `Too many failed attempts. Please try again in 15 minute(s)` with `body.retryAfterSeconds` |
+| `POST /refresh-token` | `refreshToken` (optional, if not sent as a cookie) | **200** with new `tokens`, sets new admin cookies | **401** missing, invalid, expired, already used or non-admin refresh token |
+| `POST /logout` | `refreshToken` (optional) | **200** `Logged out successfully`, clears the admin cookies | None, always succeeds |
+| `GET /me` (protected) | None | **200** with `user` | **401** no valid access token, **403** `Admin access required` |
+
+The `user` and `tokens` objects have the same shape as in 5.4, with `userType.name` set to `admin`.
+
 ---
 
 ## 6. Database
@@ -578,7 +613,7 @@ Seed data (`npm run db:seed`):
 |---|---|---|
 | 1 | customer | Yes (default) |
 | 2 | vendor | Yes |
-| 3 | admin | No |
+| 3 | admin | No. The first one is created by the seed (see 4.3) |
 
 > Clients should not hard-code these ids. The API looks up the default type by name.
 
@@ -615,6 +650,8 @@ Seed data (`npm run db:seed`):
 4. On other machines or in production, run `npm run db:deploy`.
 
 > Migrations connect through `DIRECT_URL`, because Neon's pooled connection does not support them. The app itself uses the pooled `DATABASE_URL`.
+
+**Connection settings** (`src/config/prisma.ts`): opening a new connection to Neon occasionally hangs, so the app gives up after **8 seconds** instead of waiting forever. The request then fails with a 500 and can be tried again. Idle connections are kept for **4 minutes**, so new ones are rarely needed.
 
 ---
 
@@ -670,7 +707,8 @@ pick-n-go-backend/
     migrations/                  SQL migrations generated by Prisma
     templates/                   email template content (HTML and plain text)
     emailTemplates.ts            list of email templates (code, subject, files)
-    seed.ts                      seeds user types and email templates
+    seed.ts                      seeds user types, email templates and the first admin
+    seedAdmin.ts                 creates the first admin from .env (used by the seed)
     updateTemplates.ts           overwrites the email templates in the database
   src/
     index.ts                     startup: connect DB, Redis, SMTP, then listen
@@ -681,8 +719,8 @@ pick-n-go-backend/
       mailer.ts                  Gmail SMTP transport
       jwt.ts                     JWT settings from .env (validated at startup)
     docs/openapi.ts              OpenAPI spec (request schemas generated from Zod)
-    middlewares/                 validate.ts (Zod), errorHandler.ts, authenticate.ts (protects routes)
-    utils/                       apiResponse.ts, AppError.ts, templateRenderer.ts, authCookies.ts
+    middlewares/                 validate.ts (Zod), errorHandler.ts, authenticate.ts (authenticate, authenticateAdmin)
+    utils/                       apiResponse.ts, AppError.ts, templateRenderer.ts, authCookies.ts, password.ts
     types/express.d.ts           adds req.user to Express requests
     generated/prisma/            generated Prisma client (not committed, built on npm install)
     modules/
@@ -694,6 +732,11 @@ pick-n-go-backend/
         services/email.service.ts        fetch template (Prisma), render, send
         routes/auth.routes.ts            URL + validation middleware + controller
         validators/auth.validator.ts     Zod schemas for request bodies
+      adminAuth/                         admin login; reuses the auth services above
+        controllers/adminAuth.controller.ts
+        services/loginThrottle.service.ts  blocks an email + IP after 5 failed logins
+        routes/adminAuth.routes.ts
+        validators/adminAuth.validator.ts
 ```
 
 ### 8.1 How a request flows
@@ -713,7 +756,7 @@ Create `src/modules/<feature>/` with the same four folders:
 1. `validators/<feature>.validator.ts`: Zod schemas.
 2. `services/<feature>.service.ts`: business rules using `prisma` directly. Throw `AppError` for failures.
 3. `controllers/<feature>.controller.ts`: call the service and respond with `sendSuccess`.
-4. `routes/<feature>.routes.ts`: an Express `Router` using `validateBody(schema)`. Add `authenticate` before the controller for routes that need a logged-in user, and read the user from `req.user` (`{ id, userType }`). Mount it in `src/app.ts`.
+4. `routes/<feature>.routes.ts`: an Express `Router` using `validateBody(schema)`. Add `authenticate` before the controller for routes that need a logged-in user (`authenticateAdmin` for admins only), and read the user from `req.user` (`{ id, userType }`). Mount it in `src/app.ts`.
 
 If the feature needs new tables, add models in `prisma/models/` and run `npm run db:migrate`. Then add the endpoints to `src/docs/openapi.ts` and update this document.
 
@@ -778,7 +821,7 @@ CI uses **no secrets**. It never connects to the database, Redis or Gmail, and i
 
 ## 10. Frontend (web app)
 
-The customer web app lives in `pick-n-go-frontend/` in the same repository. It talks to this API from the browser.
+The web app (customer pages and admin console) lives in `pick-n-go-frontend/` in the same repository. It talks to this API from the browser.
 
 ### 10.1 Stack
 
@@ -814,10 +857,14 @@ The customer web app lives in `pick-n-go-frontend/` in the same repository. It t
 | `/verify-email` | Guests | Step 2: the 6-digit OTP. Calls `POST /api/auth/verify-email` and `POST /api/auth/resend-otp` |
 | `/login` | Guests | Calls `POST /api/auth/login`, which sets the auth cookies |
 | `/` | Signed-in users | Temporary landing page that shows the signed-in user (`GET /api/auth/me`) and a **Sign out** button (`POST /api/auth/logout`). It will be replaced by the storefront |
+| `/admin/login` | Guests (admin) | Admin sign-in. Calls `POST /api/admin/auth/login` |
+| `/admin` | Signed-in admins | Dashboard ("Platform Overview"): key figures, daily revenue chart, operations, recent orders and top vendors. **All figures are sample data** for now, and the page shows a "SAMPLE DATA" badge. Only the signed-in admin's name and email are real |
+
+Guests who open `/admin` are sent to `/admin/login`, and any unknown `/admin/...` URL goes to `/admin`. A customer session never opens the admin pages.
 
 Guests who open `/` are sent to `/login`. Signed-in users who open a guest page are sent to `/`. Any unknown URL goes to `/`.
 
-**Shown but not working yet** (on purpose): the **Continue with Google** and **Continue with Apple** buttons, the **Forgot Password** link, and the **Terms of Service** / **Privacy Policy** links. Clicking them does nothing. The category chips on the register page can be selected, but the choice is not sent anywhere.
+**Shown but not working yet** (on purpose): the **Continue with Google** and **Continue with Apple** buttons, the **Forgot Password** links, the admin **Sign in with Hardware Security Key** button, the dashboard's **Export Ledger** button and every admin menu item except **Overview**, and the **Terms of Service** / **Privacy Policy** links. Clicking them does nothing. The category chips on the register page can be selected, but the choice is not sent anywhere.
 
 ### 10.4 How each screen uses the API
 
@@ -846,6 +893,20 @@ Guests who open `/` are sent to `/login`. Signed-in users who open a guest page 
 - **401** → "Invalid email or password".
 - **403 email not verified** → the user goes to `/verify-email` and a fresh code is sent automatically. If a code was sent less than 60 seconds ago, the screen asks them to use that code instead.
 
+**Admin login**
+
+- "Admin username" is the admin's email. Both fields open empty and stay read-only until focused, as on the customer login.
+- **Keep me signed in** is sent as `rememberMe`. Ticked (the default): the session lasts as long as the refresh token (1 day). Unticked: it ends when the browser closes.
+- **200** → the button shows "Signed In", then the user goes to `/admin`.
+- **401** → "Invalid email or password". **429** → the server message with the waiting time.
+
+**Admin dashboard**
+
+- Makes no API calls yet. Every figure comes from `src/features/adminDashboard/sampleData.ts`, including the counts in the menu. To wire it up, replace those constants with API calls that return the same types.
+- **Today / 7D / 30D** changes the four key figures. The chart always shows the same seven days.
+- The search box and the status buttons filter the **Recent Orders** table in the browser.
+- **Sign out** is next to the admin's name at the bottom of the menu, or at the top right on small screens.
+
 **Errors on every screen:** if the backend can't be reached, the message is "We couldn't reach Pick-n-go. Check your connection and try again." A 500 shows a generic "Something went wrong on our side" message.
 
 ### 10.5 Session handling
@@ -853,6 +914,8 @@ Guests who open `/` are sent to `/login`. Signed-in users who open a guest page 
 - Tokens are **never stored in JavaScript**. The browser keeps the httpOnly `accessToken` and `refreshToken` cookies, and axios sends them because of `withCredentials`.
 - On start-up the app calls `GET /api/auth/me` to find out who is signed in. Guests therefore see `401` responses for `/me` and `/refresh-token` in the browser console. This is expected.
 - **Silent refresh:** when an API call returns **401** (the access cookie expired, or the browser already deleted it), the app calls `POST /api/auth/refresh-token` once and retries the original request. Several calls failing at the same time share one refresh call. If the refresh also fails, the user is treated as signed out. Auth endpoints (login, register, verify, resend, refresh, logout) never trigger a refresh.
+- **Two sessions:** `AuthProvider` runs once for the customer pages (`CustomerRoot`) and once for the admin pages (`AdminRoot`), each with its own endpoints and cookies. Calls to `/api/admin/...` refresh through the admin endpoint, all others through the customer one.
+- **Admin theme:** admin pages use the same class names. `index.css` switches the colour tokens to black and white while `.theme-admin` is on the page.
 - The frontend (`localhost:5173`) and the API (`localhost:3000`) are the same *site*, because ports don't count, so the `SameSite=Lax` cookies work in development. In production, serve the frontend and API from the same site, or revisit the cookie settings together with the CORS restriction.
 
 ### 10.6 Frontend structure
@@ -862,14 +925,17 @@ pick-n-go-frontend/
 ├── index.html               # fonts, favicon, root element
 ├── .env.example             # VITE_API_URL
 └── src/
-    ├── main.tsx             # AuthProvider + RouterProvider
-    ├── index.css            # Tailwind + Stitch design tokens
+    ├── main.tsx             # RouterProvider
+    ├── index.css            # Tailwind + Stitch design tokens + admin colours
     ├── api/client.ts        # axios instance, refresh-on-401, error normalisation
     ├── assets/images/       # logo and showcase photo (from the Stitch designs)
     ├── components/ui/       # Icon, buttons, TextField, Alert, StepProgress, social buttons, loaders
-    ├── layouts/AuthLayout.tsx   # brand bar + orange showcase panel + form card
-    ├── routes/              # router, ProtectedRoute / GuestRoute guards
+    ├── layouts/             # AuthLayout (customer forms), AdminLayout (admin menu + page)
+    ├── lib/                 # class names, number and rupee formats, small hooks
+    ├── routes/              # router, CustomerRoot / AdminRoot, ProtectedRoute / GuestRoute guards
     ├── pages/HomePage.tsx   # temporary signed-in page
+    ├── features/adminAuth/  # admin API calls, form schema, AdminBrand, AdminLoginPage
+    ├── features/adminDashboard/ # sampleData, dashboard cards, AdminDashboardPage
     └── features/auth/
         ├── api/auth.api.ts      # typed calls to /api/auth/*
         ├── schemas/             # Zod form schemas (mirror the backend rules)
@@ -887,6 +953,7 @@ pick-n-go-frontend/
 
 | Date | Branch | Changes |
 |---|---|---|
+| 20 Dec 2026 | `feature/admin-login` | Admin login. New endpoints under `/api/admin/auth` (login, refresh-token, logout, me) with their own cookies, the `authenticateAdmin` middleware, and a 15-minute block after 5 failed logins. `npm run db:seed` creates the first admin from `ADMIN_*` in `.env`. Admin accounts can no longer use the customer login. New pages `/admin/login` and `/admin` (Stitch designs); the dashboard shows sample data for now. Database connections now time out after 8 seconds and stay open for 4 minutes when idle. |
 | 20 Dec 2026 | `feature/frontend-auth` | New OTP email design from Stitch, with the logo attached inside the email and the subject changed to "Verify your email - Pick-n-go". New placeholders `{{email}}` and `{{year}}`. New command `npm run db:update-templates`. No API changes. |
 | 19 Dec 2026 | `feature/frontend-auth` | New React frontend (`pick-n-go-frontend/`) built from the Stitch designs: customer Register, Verify email (OTP) and Login pages, connected to the auth API with cookie sessions, silent token refresh and route guards. Google/Apple sign-in, Forgot Password and Terms/Privacy links are shown but not working yet. The login page opens with empty fields (no email carried over from verification, and the browser's password-manager autofill blocked on page load). New **Frontend CI** workflow (lint, type-check, build) that runs only when the frontend changes. No backend API changes. |
 | 11 Dec 2026 | `develop`, `feature/ci-pipeline` | Git workflow: `develop` branch created from `main`, feature branches are created from `develop` and merged by pull request. GitHub Actions CI (build, type-check, Prisma validation) runs on pull requests into `develop` and on pushes to it. `develop` is protected. `prisma.config.ts` now works without a `.env` file. |

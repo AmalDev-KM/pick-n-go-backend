@@ -1,20 +1,30 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { setOnSessionExpired } from "../../../api/client";
-import { authApi, type User } from "../api/auth.api";
+import { setOnSessionExpired, type SessionScope } from "../../../api/client";
+import type { User } from "../api/auth.api";
 import { AuthContext, type AuthContextValue, type AuthStatus } from "./authContext";
+
+interface AuthProviderProps {
+  /** Which session to track: customer and admin logins are independent. */
+  scope: SessionScope;
+  api: {
+    me: () => Promise<{ user: User }>;
+    logout: () => Promise<unknown>;
+  };
+  children: ReactNode;
+}
 
 /**
  * Keeps track of the signed-in user. The session itself lives in httpOnly
- * cookies, so on start-up the app asks GET /api/auth/me who is signed in
+ * cookies, so on start-up the app asks the API (`me`) who is signed in
  * (the axios interceptor refreshes an expired access token automatically).
  */
-export const AuthProvider = ({ children }: { children: ReactNode }) => {
+export const AuthProvider = ({ scope, api, children }: AuthProviderProps) => {
   const [user, setUser] = useState<User | null>(null);
   const [status, setStatus] = useState<AuthStatus>("loading");
 
   useEffect(() => {
     let active = true;
-    authApi
+    api
       .me()
       .then(({ user: current }) => {
         if (!active) return;
@@ -29,15 +39,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [api]);
 
   useEffect(() => {
-    setOnSessionExpired(() => {
+    setOnSessionExpired(scope, () => {
       setUser(null);
       setStatus("guest");
     });
-    return () => setOnSessionExpired(null);
-  }, []);
+    return () => setOnSessionExpired(scope, null);
+  }, [scope]);
 
   const signIn = useCallback((signedIn: User) => {
     setUser(signedIn);
@@ -46,12 +56,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const signOut = useCallback(async () => {
     try {
-      await authApi.logout();
+      await api.logout();
     } finally {
       setUser(null);
       setStatus("guest");
     }
-  }, []);
+  }, [api]);
 
   const value = useMemo<AuthContextValue>(
     () => ({ user, status, signIn, signOut }),
